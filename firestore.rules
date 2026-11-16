@@ -1,0 +1,9 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // WebDrop local network presence radar (ephemeral 5-digit PIN beacons)
+    match /radar_devices/{pin} {
+      allow read, write: if true;
+    }
+  }
+}

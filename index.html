@@ -1527,7 +1527,11 @@
                     });
                     renderRadarUI(peers);
                 }, (err) => {
-                    statusEl.innerText = `RADAR OFFLINE: ${err.message}`;
+                    if (err.code === 'permission-denied') {
+                        statusEl.innerText = 'RADAR OFFLINE: Firestore security rules expired (update rules in Firebase Console)';
+                    } else {
+                        statusEl.innerText = `RADAR OFFLINE: ${err.message}`;
+                    }
                     statusEl.classList.remove('text-blue-400');
                     statusEl.classList.add('text-red-400');
                 });
