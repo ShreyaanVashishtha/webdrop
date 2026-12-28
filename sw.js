@@ -1,12 +1,16 @@
 // WebDrop Service Worker with PWA Web Share Target support
-const CACHE_NAME = 'webdrop-cache-v2';
+const CACHE_NAME = 'webdrop-cache-v3';
 
 self.addEventListener('install', (event) => {
     self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {
-    event.waitUntil(self.clients.claim());
+    event.waitUntil(
+        caches.keys().then((keys) =>
+            Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+        ).then(() => self.clients.claim())
+    );
 });
 
 // IndexedDB Helper for Storing Shared Data in Service Worker
@@ -38,6 +42,12 @@ async function storeSharedPayload(item) {
 self.addEventListener('fetch', (event) => {
     const url = new URL(event.request.url);
 
+    // NEVER intercept cross-origin requests (Firestore streams, PeerJS signaling, IP APIs, CDNs)
+    // or /api/* serverless endpoints (ephemeral TURN credentials must always be fresh).
+    if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) {
+        return;
+    }
+
     // Intercept Web Share Target POST requests
     if (event.request.method === 'POST' && url.searchParams.has('share-target')) {
         event.respondWith((async () => {
@@ -65,8 +75,18 @@ self.addEventListener('fetch', (event) => {
         return;
     }
 
-    // Default network-first caching strategy
-    event.respondWith(
-        fetch(event.request).catch(() => caches.match(event.request))
-    );
+    // Only apply network-first caching to same-origin GET requests
+    if (event.request.method !== 'GET') {
+        return;
+    }
+
+    event.respondWith((async () => {
+        try {
+            return await fetch(event.request);
+        } catch (err) {
+            const cached = await caches.match(event.request);
+            if (cached) return cached;
+            throw err;
+        }
+    })());
 });

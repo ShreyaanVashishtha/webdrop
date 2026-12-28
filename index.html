@@ -13,7 +13,7 @@
     
     <!-- External Libraries -->
     <script src="https://cdn.tailwindcss.com"></script>
-    <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js"></script>
     <script src="https://unpkg.com/@phosphor-icons/web"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
@@ -544,6 +544,87 @@
         </div>
     </div>
 
+    <!-- Network & TURN Relay Settings Modal -->
+    <div id="network-modal-overlay" class="fixed inset-0 z-[100] hidden flex items-center justify-center p-3 sm:p-4 opacity-0 transition-opacity duration-300 bg-black/80 backdrop-blur-md">
+        <div class="glass-panel p-5 sm:p-6 w-full max-w-md text-left transform scale-95 transition-transform duration-300 max-h-[92vh] overflow-y-auto" id="network-modal-card">
+            <div class="flex items-center justify-between mb-4">
+                <div class="flex items-center gap-2.5">
+                    <div class="p-2 bg-blue-500/10 border border-blue-500/20 rounded-xl text-blue-400">
+                        <i class="ph-bold ph-globe-hemisphere-west text-xl"></i>
+                    </div>
+                    <div>
+                        <h3 class="text-base font-bold text-white">Network & TURN Relay</h3>
+                        <p class="text-[11px] text-zinc-400">Bypass VPNs, cellular CGNAT & strict firewalls</p>
+                    </div>
+                </div>
+                <button onclick="window.closeNetworkModal()" class="text-zinc-400 hover:text-white p-2 rounded-xl hover:bg-white/10 transition-colors">
+                    <i class="ph-bold ph-x text-lg"></i>
+                </button>
+            </div>
+
+            <div class="bg-black/40 border border-white/5 rounded-xl p-3.5 mb-4 space-y-1.5 text-xs">
+                <div class="flex items-center justify-between">
+                    <span class="text-zinc-400">Signaling Server</span>
+                    <span id="diag-signaling-status" class="font-mono text-zinc-200">--</span>
+                </div>
+                <div class="flex items-center justify-between">
+                    <span class="text-zinc-400">Public IP (Radar)</span>
+                    <span id="diag-public-ip" class="font-mono text-zinc-200">--</span>
+                </div>
+                <div class="flex items-center justify-between">
+                    <span class="text-zinc-400">TURN Relay</span>
+                    <span id="diag-turn-status" class="font-mono text-zinc-400">Direct P2P Only</span>
+                </div>
+                <div id="diag-probe-output" class="hidden pt-2 mt-2 border-t border-white/5 text-[11px] font-mono text-zinc-300 leading-relaxed"></div>
+            </div>
+
+            <div class="space-y-3 mb-4">
+                <div>
+                    <label for="turn-api-url-input" class="block text-[11px] font-semibold text-zinc-300 mb-1">
+                        Metered.ca TURN API URL <span class="text-zinc-500 font-normal">(Optional, 20GB/mo free)</span>
+                    </label>
+                    <input type="url" id="turn-api-url-input" placeholder="https://yourapp.metered.live/api/v1/turn/credentials?apiKey=..." class="w-full glass-input rounded-xl px-3 py-2 text-xs font-mono placeholder:text-zinc-600">
+                </div>
+
+                <div class="flex items-center gap-3 opacity-60">
+                    <div class="h-px bg-white/10 flex-1"></div>
+                    <span class="text-[10px] uppercase tracking-wider text-zinc-400">Or Custom TURN Server</span>
+                    <div class="h-px bg-white/10 flex-1"></div>
+                </div>
+
+                <div>
+                    <label for="turn-url-input" class="block text-[11px] font-semibold text-zinc-300 mb-1">TURN Server URL(s)</label>
+                    <input type="text" id="turn-url-input" placeholder="turn:global.relay.metered.ca:443, turns:global.relay.metered.ca:443" class="w-full glass-input rounded-xl px-3 py-2 text-xs font-mono placeholder:text-zinc-600">
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                    <div>
+                        <label for="turn-user-input" class="block text-[11px] font-semibold text-zinc-300 mb-1">Username</label>
+                        <input type="text" id="turn-user-input" placeholder="Username" class="w-full glass-input rounded-xl px-3 py-2 text-xs font-mono placeholder:text-zinc-600">
+                    </div>
+                    <div>
+                        <label for="turn-pass-input" class="block text-[11px] font-semibold text-zinc-300 mb-1">Credential</label>
+                        <input type="password" id="turn-pass-input" placeholder="Password / Token" class="w-full glass-input rounded-xl px-3 py-2 text-xs font-mono placeholder:text-zinc-600">
+                    </div>
+                </div>
+                <p class="text-[10px] text-zinc-500 leading-relaxed">
+                    Direct LAN/Wi-Fi P2P is always tried first. TURN is only used as an encrypted DTLS relay when a VPN, cellular CGNAT, or strict router firewall blocks direct connections. Stored locally on this device only.
+                </p>
+            </div>
+
+            <div class="flex flex-wrap gap-2">
+                <button onclick="window.testNetworkConnectivity()" id="test-network-btn" class="glass-btn text-zinc-200 hover:text-white px-3.5 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-1.5">
+                    <i class="ph-bold ph-pulse text-blue-400"></i> Test ICE
+                </button>
+                <button onclick="window.clearNetworkSettings()" class="glass-btn text-zinc-400 hover:text-red-400 px-3 py-2.5 rounded-xl text-xs font-semibold">
+                    Reset
+                </button>
+                <button onclick="window.saveNetworkSettings()" class="flex-1 bg-blue-600 hover:bg-blue-500 text-white px-4 py-2.5 rounded-xl text-xs font-semibold transition-colors shadow-lg shadow-blue-500/20">
+                    Save & Apply
+                </button>
+            </div>
+        </div>
+    </div>
+
     <!-- Header -->
     <header class="px-3 sm:px-6 py-3 sm:py-4 sticky top-0 z-50 bg-black/30 backdrop-blur-md border-b border-white/5">
         <div class="max-w-5xl mx-auto flex items-center justify-between gap-2">
@@ -562,10 +643,10 @@
                 </button>
 
 
-                <div class="flex items-center space-x-1.5 sm:space-x-2 px-2.5 sm:px-3.5 py-1.5 glass-panel !rounded-full text-xs font-medium shrink-0" title="Signaling & WebRTC Status">
+                <button onclick="window.openNetworkModal()" class="flex items-center space-x-1.5 sm:space-x-2 px-2.5 sm:px-3.5 py-1.5 glass-panel !rounded-full text-xs font-medium shrink-0 hover:border-blue-500/40 transition-all cursor-pointer" title="Signaling & WebRTC Network Settings">
                     <div class="w-2 h-2 rounded-full bg-yellow-500 animate-pulse shrink-0" id="status-dot"></div>
-                    <span class="text-zinc-300 truncate max-w-[65px] sm:max-w-none text-[11px] sm:text-xs" id="status-text">Initializing</span>
-                </div>
+                    <span class="text-zinc-300 truncate max-w-[90px] sm:max-w-none text-[11px] sm:text-xs" id="status-text">Initializing</span>
+                </button>
 
                 <a href="guide.html" class="flex items-center gap-1 px-2.5 sm:px-3 py-1.5 glass-panel !rounded-full text-xs font-medium text-zinc-300 hover:text-white hover:border-blue-500/40 transition-all group shrink-0" title="User Guide, PWA Install & Apple Share Sheet">
                     <i class="ph-bold ph-book-open text-blue-400 group-hover:scale-110 transition-transform shrink-0"></i>
@@ -640,18 +721,50 @@
                     <div class="h-px bg-white/10 flex-1"></div>
                 </div>
                 <div class="flex gap-2.5 sm:gap-3">
-                    <input type="text" id="target-id-input" maxlength="5" placeholder="Enter PIN" oninput="window.handleTargetPinInput(event)" onkeydown="if(event.key === 'Enter') window.initiateConnection()" class="flex-1 glass-input rounded-xl px-3 sm:px-4 py-3 sm:py-3.5 text-center text-lg sm:text-xl font-mono placeholder:text-zinc-600">
+                    <input type="text" id="target-id-input" inputmode="numeric" maxlength="5" placeholder="Enter PIN" oninput="window.handleTargetPinInput(event)" onkeydown="if(event.key === 'Enter') window.initiateConnection()" class="flex-1 glass-input rounded-xl px-3 sm:px-4 py-3 sm:py-3.5 text-center text-lg sm:text-xl font-mono placeholder:text-zinc-600">
                     <button onclick="window.initiateConnection()" id="connect-btn" disabled class="bg-zinc-800 hover:bg-zinc-700 text-white rounded-xl px-5 sm:px-6 py-3 sm:py-3.5 font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
                         <i class="ph-bold ph-arrow-right text-lg sm:text-xl"></i>
                     </button>
+                    <button onclick="window.cancelOutgoingConnections()" id="cancel-connect-btn" class="hidden glass-btn text-red-400 hover:text-red-300 hover:bg-red-500/10 border-red-500/30 rounded-xl px-4 py-3 text-xs font-semibold transition-colors" title="Cancel connection attempt">
+                        Cancel
+                    </button>
+                </div>
+
+                <!-- Actionable Connection Troubleshooting Banner (shown on ICE/NAT failure) -->
+                <div id="connection-help-banner" class="hidden glass-panel p-3.5 sm:p-4 border-amber-500/30 bg-amber-500/10 text-left space-y-2.5 slide-up">
+                    <div class="flex items-start justify-between gap-2">
+                        <div class="flex items-start gap-2.5">
+                            <i class="ph-fill ph-warning-circle text-amber-400 text-lg shrink-0 mt-0.5"></i>
+                            <div>
+                                <p class="text-xs font-semibold text-amber-200" id="connection-help-title">Direct P2P Connection Blocked</p>
+                                <p class="text-[11px] text-zinc-300 leading-relaxed mt-0.5" id="connection-help-desc">
+                                    A VPN, iCloud Private Relay, cellular CGNAT, or Wi-Fi router firewall is blocking direct WebRTC packets between your devices.
+                                </p>
+                            </div>
+                        </div>
+                        <button onclick="document.getElementById('connection-help-banner').classList.add('hidden')" class="text-zinc-400 hover:text-white p-1 shrink-0" title="Dismiss">
+                            <i class="ph-bold ph-x text-xs"></i>
+                        </button>
+                    </div>
+                    <div class="flex flex-wrap gap-2 pl-6">
+                        <button onclick="window.openNetworkModal()" class="bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/30 text-amber-200 px-3 py-1.5 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 transition-colors">
+                            <i class="ph-bold ph-globe-hemisphere-west"></i> Configure TURN Relay / Test ICE
+                        </button>
+                    </div>
                 </div>
             </div>
 
-            <!-- Zero-Internet / Airplane Mode Button -->
-            <button onclick="window.openOfflineModal()" class="w-full glass-btn text-zinc-300 hover:text-white rounded-xl py-3 flex items-center justify-center gap-2 text-xs font-semibold border-white/5 hover:border-purple-500/40 transition-all group">
-                <i class="ph-fill ph-airplane-tilt text-base text-purple-400 group-hover:scale-110 transition-transform"></i>
-                <span>Zero-Internet / Airplane Mode (Visual Handshake)</span>
-            </button>
+            <!-- Advanced Modes Row -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button onclick="window.openOfflineModal()" class="w-full glass-btn text-zinc-300 hover:text-white rounded-xl py-3 px-3 flex items-center justify-center gap-2 text-xs font-semibold border-white/5 hover:border-purple-500/40 transition-all group">
+                    <i class="ph-fill ph-airplane-tilt text-base text-purple-400 group-hover:scale-110 transition-transform"></i>
+                    <span>Zero-Internet Mode</span>
+                </button>
+                <button onclick="window.openNetworkModal()" class="w-full glass-btn text-zinc-300 hover:text-white rounded-xl py-3 px-3 flex items-center justify-center gap-2 text-xs font-semibold border-white/5 hover:border-blue-500/40 transition-all group">
+                    <i class="ph-bold ph-globe-hemisphere-west text-base text-blue-400 group-hover:scale-110 transition-transform"></i>
+                    <span id="relay-btn-label">Network & TURN Relay</span>
+                </button>
+            </div>
         </div>
 
         <!-- ================= ACTIVE VIEW ================= -->
@@ -832,13 +945,27 @@
     </footer>
 
     <script type="module">
-        import { initializeApp } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-app.js";
-        import { getFirestore, doc, setDoc, deleteDoc, onSnapshot, collection } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js";
+        import { initializeApp, getApps, getApp } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-app.js";
+        import { getFirestore, doc, setDoc, deleteDoc, onSnapshot, collection, query, where } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js";
 
         const CHUNK_SIZE = 256 * 1024; // 256 KB per chunk (matching webdrop_p2p_transfer)
+        const DEFAULT_STUN_SERVERS = [
+            { urls: 'stun:stun.l.google.com:19302' },
+            { urls: 'stun:stun1.l.google.com:19302' },
+            { urls: 'stun:stun.cloudflare.com:3478' }
+        ];
         
         let peer = null;
+        let peerReady = false;
+        let peerReconnectTimer = null;
+        let peerReconnectAttempts = 0;
+        let appStatusState = 'connecting';
         let pendingConn = null;
+        const pendingConnQueue = [];
+        const outgoingConns = new Map(); // targetPin -> { conn, timer, legacyTimer, iceCheckTimer, fromAddModal, remoteName }
+        const glareAutoAccept = new Map(); // peerId -> expiresAt timestamp
+        let pendingInvitePin = null;
+        let pendingAutoConnectPin = null;
         let myPin = '';
         let myDeviceId = '';
         let wakeLock = null;
@@ -848,6 +975,10 @@
         let metrics = { totalBytes: 0, lastSampleTime: 0, lastSampleBytes: 0, speed: 0 };
         let receivedItemsCount = 0;
         let opfsAvailable = false;
+        let activeIceServers = [...DEFAULT_STUN_SERVERS];
+        let customTurnConfigured = false;
+        let serverTurnConfigured = false;
+        let serverTurnProvider = '';
         
         // Multi-Peer Mesh State
         const meshPeers = new Map(); // key: peerId -> { id, conn, name, iconInfo, e2ee: { ready, key, numbers, emojis } }
@@ -872,6 +1003,7 @@
 
         // E2EE Cryptographic Keypair & Emojis
         let myEcdhKeyPair = null;
+        let myEcdhKeyPairPromise = null;
         const EMOJI_DICTIONARY = [
             '🛡️', '⚡', '💎', '🚀', '🔑', '🌟', '🛸', '🎯',
             '🌊', '🔥', '🔮', '🍀', '🪐', '🦄', '🌈', '👑',
@@ -879,9 +1011,16 @@
             '🧩', '🎨', '🧭', '💡', '🎵', '🔋', '🌞', '🌙'
         ];
 
-        let db;
-        let radarInterval;
+        let db = null;
+        let radarInterval = null;
+        let radarPruneInterval = null;
+        let radarUnsubscribe = null;
+        let currentPresenceRef = null;
         let forceRadarUpdate = null;
+        let lastRadarSignature = '';
+        const radarPeersCache = new Map(); // peerId -> { peerId, deviceId, deviceName, timestamp, localSeenAt }
+        const peerSeenRemoteTs = new Map(); // docId -> last observed remote timestamp (clock-skew proof)
+        let appInitialized = false;
 
         const firebaseConfig = {
             apiKey: "AIzaSyBKwmgScbzjfBPDzaGXftXhd4xvhAPaEPo",
@@ -1025,14 +1164,21 @@
         // ZERO-KNOWLEDGE E2EE (AES-256-GCM + ECDH)
         // =========================================
         async function getOrCreateEcdhKeyPair() {
-            if (!myEcdhKeyPair) {
-                myEcdhKeyPair = await window.crypto.subtle.generateKey(
+            if (myEcdhKeyPair) return myEcdhKeyPair;
+            if (!myEcdhKeyPairPromise) {
+                myEcdhKeyPairPromise = window.crypto.subtle.generateKey(
                     { name: "ECDH", namedCurve: "P-256" },
                     true,
                     ["deriveKey", "deriveBits"]
-                );
+                ).then(kp => {
+                    myEcdhKeyPair = kp;
+                    return kp;
+                }).catch(err => {
+                    myEcdhKeyPairPromise = null;
+                    throw err;
+                });
             }
-            return myEcdhKeyPair;
+            return await myEcdhKeyPairPromise;
         }
 
         async function setupPeerE2EE(peerRecord) {
@@ -1230,7 +1376,7 @@
                 };
                 selectBtn.innerHTML = `
                     <i class="ph-fill ${p.iconInfo.icon} text-sm ${isSelected ? 'text-blue-300' : p.iconInfo.color}"></i>
-                    <span class="max-w-[110px] truncate font-medium">${p.name}</span>
+                    <span class="max-w-[110px] truncate font-medium">${escapeHtml(p.name)}</span>
                 `;
 
                 const disconnectBtn = document.createElement('button');
@@ -1275,18 +1421,31 @@
                 activeView.classList.remove('flex', 'fade-in');
                 setupView.classList.remove('hidden');
                 setupView.classList.add('flex', 'fade-in');
-                updateAppStatus('online', 'Ready');
-                document.getElementById('target-id-input').value = '';
+                if (outgoingConns.size === 0) {
+                    if (peerReady && peer && !peer.disconnected) {
+                        updateAppStatus('online', 'Ready');
+                    } else {
+                        updateAppStatus('connecting', 'Reconnecting...');
+                    }
+                }
+                const targetInput = document.getElementById('target-id-input');
+                if (targetInput && outgoingConns.size === 0) targetInput.value = '';
             }
+            updateConnectingControlsUI();
         }
 
-        window.disconnectPeer = (peerId) => {
+        window.disconnectPeer = (peerId, expectedConn = null) => {
             const p = meshPeers.get(peerId);
-            if (p) {
-                if (p.conn) p.conn.close();
-                meshPeers.delete(peerId);
-                showToast(`${p.name} left the room.`, 'info');
+            if (!p) return;
+            // Ignore stale close events from a superseded connection
+            if (expectedConn && p.conn !== expectedConn) return;
+
+            meshPeers.delete(peerId);
+            if (p.conn) {
+                try { p.conn.close(); } catch(e){}
             }
+            showToast(`${p.name} left the room.`, 'info');
+
             if (screenCastCalls.has(peerId)) {
                 try { screenCastCalls.get(peerId).close(); } catch(e){}
                 screenCastCalls.delete(peerId);
@@ -1318,7 +1477,8 @@
         window.disconnectAll = () => {
             stopScreenCast();
             window.closeScreencastModal();
-            meshPeers.forEach(p => { if (p.conn) p.conn.close(); });
+            window.cancelOutgoingConnections(true);
+            meshPeers.forEach(p => { if (p.conn) { try { p.conn.close(); } catch(e){} } });
             meshPeers.clear();
             selectedTarget = 'all';
             isTransferring = false;
@@ -1374,30 +1534,17 @@
             const val = e.target.value.replace(/\D/g, '').slice(0, 5);
             e.target.value = val;
             const btn = document.getElementById('add-peer-connect-btn');
-            if (btn) btn.disabled = val.length !== 5;
+            if (btn) btn.disabled = val.length !== 5 || !peerReady;
         };
 
         window.connectAdditionalPeer = () => {
             const input = document.getElementById('add-peer-input');
-            const targetPin = input.value.trim();
-            if (targetPin.length !== 5 || targetPin === myPin) return;
-
-            showToast(`Connecting to ${targetPin}...`, 'info');
-            const connection = peer.connect(targetPin, {
-                reliable: true,
-                metadata: { deviceName: getSavedDeviceName() }
-            });
-            connection.isInitiator = true;
-
-            connection.on('open', () => {
-                setupActiveConnection(connection);
-                window.closeAddPeerModal();
-                input.value = '';
-            });
-
-            connection.on('error', (err) => {
-                showToast(`Could not connect to ${targetPin}`, 'error');
-            });
+            const targetPin = input ? input.value.trim() : '';
+            if (targetPin.length !== 5 || targetPin === myPin) {
+                showToast('Please enter a valid 5-digit PIN', 'warn');
+                return;
+            }
+            connectToPeer(targetPin, { fromAddModal: true });
         };
 
         function getOrCreateDeviceId() {
@@ -1478,67 +1625,242 @@
             return { icon: 'ph-desktop', color: 'text-zinc-400' };
         }
 
+        // =========================================
+        // RESILIENT IPv4-FIRST IP DETECTION & RADAR
+        // =========================================
+        function fetchWithTimeout(url, ms = 3500) {
+            const ctrl = new AbortController();
+            const timer = setTimeout(() => ctrl.abort(), ms);
+            return fetch(url, { signal: ctrl.signal, cache: 'no-store' }).finally(() => clearTimeout(timer));
+        }
+
+        async function detectPublicIP() {
+            // Ordered IPv4-first CORS-enabled endpoints so dual-stack Apple devices & IPv4 Windows/Android match
+            const primaryIPv4 = [
+                {
+                    url: 'https://1.1.1.1/cdn-cgi/trace',
+                    parse: (txt) => {
+                        const m = txt.match(/^ip=(.+)$/m);
+                        return m ? m[1].trim() : '';
+                    }
+                },
+                {
+                    url: 'https://api-ipv4.ip.sb/jsonip',
+                    parse: (txt) => (JSON.parse(txt).ip || '').trim()
+                },
+                {
+                    url: 'https://ipv4.icanhazip.com',
+                    parse: (txt) => txt.trim()
+                }
+            ];
+            const fallbackProviders = [
+                {
+                    url: 'https://v4.ident.me',
+                    parse: (txt) => txt.trim()
+                },
+                {
+                    url: 'https://www.cloudflare.com/cdn-cgi/trace',
+                    parse: (txt) => {
+                        const m = txt.match(/^ip=(.+)$/m);
+                        return m ? m[1].trim() : '';
+                    }
+                },
+                {
+                    url: 'https://api.ipify.org?format=json',
+                    parse: (txt) => (JSON.parse(txt).ip || '').trim()
+                }
+            ];
+
+            const queryProvider = async (provider) => {
+                const res = await fetchWithTimeout(provider.url, 3200);
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                const text = await res.text();
+                const ip = provider.parse(text);
+                if (ip && /^[0-9a-fA-F.:]+$/.test(ip)) return ip;
+                throw new Error('Invalid IP');
+            };
+
+            // Race primary IPv4 providers in parallel so one slow/blocked host never stalls Radar
+            try {
+                return await Promise.any(primaryIPv4.map(queryProvider));
+            } catch (e) {
+                // Fall back to secondary providers sequentially
+                for (const provider of fallbackProviders) {
+                    try {
+                        return await queryProvider(provider);
+                    } catch (err) {
+                        // Try next provider
+                    }
+                }
+            }
+            return null;
+        }
+
+        function getOrInitFirestore() {
+            if (!db) {
+                const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
+                db = getFirestore(app);
+            }
+            return db;
+        }
+
+        function refreshRadarFromCache() {
+            const now = Date.now();
+            const byDeviceId = new Map();
+
+            for (const [docId, entry] of radarPeersCache.entries()) {
+                if (now - entry.localSeenAt > 18000) {
+                    radarPeersCache.delete(docId);
+                    continue;
+                }
+                const key = entry.deviceId || entry.peerId;
+                const existing = byDeviceId.get(key);
+                // Deduplicate refreshed devices: always keep the newest PIN/timestamp per deviceId
+                if (!existing || (entry.timestamp || 0) >= (existing.timestamp || 0)) {
+                    byDeviceId.set(key, entry);
+                }
+            }
+
+            renderRadarUI(Array.from(byDeviceId.values()));
+        }
+
+        async function updateRadarPin(newPin) {
+            if (!db || !window.myIp) return;
+
+            const oldRef = currentPresenceRef;
+            if (oldRef) {
+                deleteDoc(oldRef).catch(() => {});
+            }
+
+            currentPresenceRef = doc(db, 'radar_devices', String(newPin));
+            try { localStorage.setItem('webdrop_last_pin', String(newPin)); } catch(e){}
+
+            if (radarInterval) {
+                clearInterval(radarInterval);
+                radarInterval = null;
+            }
+
+            const updatePresence = () => {
+                // Only advertise our PIN on Radar once PeerJS signaling is actually open & reachable
+                if (!currentPresenceRef || !window.myIp || !peerReady || !peer || peer.disconnected) return;
+                setDoc(currentPresenceRef, {
+                    peerId: String(myPin),
+                    deviceId: myDeviceId,
+                    ip: window.myIp,
+                    deviceName: getSavedDeviceName(),
+                    timestamp: Date.now()
+                }, { merge: true }).catch((err) => {
+                    if (err?.code === 'permission-denied') {
+                        const statusEl = document.getElementById('radar-status-text');
+                        if (statusEl) {
+                            statusEl.innerText = 'RADAR OFFLINE: Firestore rules denied write access';
+                            statusEl.classList.remove('text-blue-400');
+                            statusEl.classList.add('text-red-400');
+                        }
+                    }
+                });
+            };
+
+            forceRadarUpdate = updatePresence;
+            updatePresence();
+            radarInterval = setInterval(updatePresence, 4000);
+        }
+
         async function initRadarService(pin) {
             const statusEl = document.getElementById('radar-status-text');
             myDeviceId = getOrCreateDeviceId();
             
             try {
-                const app = initializeApp(firebaseConfig);
-                db = getFirestore(app);
+                getOrInitFirestore();
 
-                let myIp = 'local_fallback';
+                // Clean up stale presence record from our previous tab/reload if any
                 try {
-                    const res = await fetch('https://api.ipify.org?format=json');
-                    myIp = (await res.json()).ip;
-                } catch(e) { console.warn("IP fetch blocked", e); }
-                window.myIp = myIp;
+                    const prevPin = localStorage.getItem('webdrop_last_pin');
+                    if (prevPin && prevPin !== String(pin)) {
+                        deleteDoc(doc(db, 'radar_devices', prevPin)).catch(() => {});
+                    }
+                } catch(e){}
 
-                const presenceRef = doc(db, 'radar_devices', String(pin));
-                
-                const updatePresence = () => {
-                    setDoc(presenceRef, {
-                        peerId: String(pin),
-                        deviceId: myDeviceId,
-                        ip: myIp,
-                        deviceName: getSavedDeviceName(),
-                        timestamp: Date.now()
-                    }, { merge: true }).catch(()=>{});
-                };
-                
-                forceRadarUpdate = updatePresence;
+                const detectedIp = await detectPublicIP();
+                window.myIp = detectedIp;
 
-                updatePresence();
-                radarInterval = setInterval(updatePresence, 2000);
+                if (!detectedIp) {
+                    if (statusEl) {
+                        statusEl.innerText = 'Radar unavailable (IP lookup blocked) — use PIN or QR';
+                        statusEl.classList.remove('text-blue-400');
+                        statusEl.classList.add('text-amber-400');
+                    }
+                    return;
+                }
 
-                window.addEventListener('pagehide', () => { deleteDoc(presenceRef); });
-                window.addEventListener('beforeunload', () => { deleteDoc(presenceRef); });
+                await updateRadarPin(pin);
 
-                const colRef = collection(db, 'radar_devices');
-                onSnapshot(colRef, (snapshot) => {
-                    const peers = [];
+                if (radarUnsubscribe) {
+                    try { radarUnsubscribe(); } catch(e){}
+                    radarUnsubscribe = null;
+                }
+                if (radarPruneInterval) {
+                    clearInterval(radarPruneInterval);
+                    radarPruneInterval = null;
+                }
+
+                // Filter by our public IP server-side (single-field query needs no custom index)
+                const q = query(collection(db, 'radar_devices'), where('ip', '==', detectedIp));
+                radarUnsubscribe = onSnapshot(q, (snapshot) => {
                     const now = Date.now();
+                    const activeDocIds = new Set();
+
                     snapshot.forEach(document => {
+                        const docId = document.id;
                         const data = document.data();
-                        if (data.ip === myIp && data.deviceId !== myDeviceId) {
-                            if (now - data.timestamp < 6000) { 
-                                peers.push(data);
-                            }
+                        if (!data || !data.peerId || data.peerId === String(myPin) || data.deviceId === myDeviceId) {
+                            return;
+                        }
+                        activeDocIds.add(docId);
+
+                        const remoteTs = Number(data.timestamp) || 0;
+                        const prevRemoteTs = peerSeenRemoteTs.get(docId);
+                        const timestampAdvanced = prevRemoteTs !== undefined && remoteTs !== prevRemoteTs;
+                        peerSeenRemoteTs.set(docId, remoteTs);
+
+                        // Clock-skew proof: live if heartbeat advanced since we opened the page OR within 25s of local clock
+                        const withinClockWindow = Math.abs(now - remoteTs) < 25000;
+                        if (timestampAdvanced || withinClockWindow) {
+                            radarPeersCache.set(docId, {
+                                peerId: String(data.peerId),
+                                deviceId: data.deviceId || String(data.peerId),
+                                deviceName: data.deviceName || 'Nearby Device',
+                                timestamp: remoteTs,
+                                localSeenAt: now
+                            });
                         }
                     });
-                    renderRadarUI(peers);
+
+                    // Remove any explicitly deleted documents immediately
+                    for (const docId of Array.from(radarPeersCache.keys())) {
+                        if (!activeDocIds.has(docId)) {
+                            radarPeersCache.delete(docId);
+                            peerSeenRemoteTs.delete(docId);
+                        }
+                    }
+
+                    refreshRadarFromCache();
                 }, (err) => {
                     if (err.code === 'permission-denied') {
                         statusEl.innerText = 'RADAR OFFLINE: Firestore security rules expired (update rules in Firebase Console)';
                     } else {
                         statusEl.innerText = `RADAR OFFLINE: ${err.message}`;
                     }
-                    statusEl.classList.remove('text-blue-400');
+                    statusEl.classList.remove('text-blue-400', 'text-amber-400');
                     statusEl.classList.add('text-red-400');
                 });
 
+                // Periodically prune peers that stopped heartbeating even when no new snapshot arrives
+                radarPruneInterval = setInterval(refreshRadarFromCache, 4000);
+
             } catch (err) {
                 statusEl.innerText = `RADAR ERROR: ${err.message}`;
-                statusEl.classList.remove('text-blue-400');
+                statusEl.classList.remove('text-blue-400', 'text-amber-400');
                 statusEl.classList.add('text-red-400');
             }
         }
@@ -1546,23 +1868,35 @@
         function renderRadarUI(peers) {
             const container = document.getElementById('radar-devices-container');
             const statusEl = document.getElementById('radar-status-text');
-            container.innerHTML = '';
+            if (!container || !statusEl) return;
             
-            statusEl.classList.remove('text-red-400');
+            statusEl.classList.remove('text-red-400', 'text-amber-400');
             statusEl.classList.add('text-blue-400');
             
-            if(peers.length === 0) {
+            if (peers.length === 0) {
                 statusEl.innerText = 'Scanning for devices...';
+                if (lastRadarSignature !== '') {
+                    container.innerHTML = '';
+                    lastRadarSignature = '';
+                }
                 return;
             }
             
             statusEl.innerText = `Found ${peers.length} nearby device(s)`;
+
+            // Only rebuild DOM when peer set or names change so touch taps are never dropped mid-click
+            const sortedPeers = [...peers].sort((a, b) => a.peerId.localeCompare(b.peerId));
+            const signature = sortedPeers.map(p => `${p.peerId}:${p.deviceName}`).join('|');
+            if (signature === lastRadarSignature) return;
+            lastRadarSignature = signature;
+
+            container.innerHTML = '';
             
-            peers.forEach((peerData, i) => {
-                const angle = (i / peers.length) * Math.PI * 2;
+            sortedPeers.forEach((peerData, i) => {
+                const angle = (i / sortedPeers.length) * Math.PI * 2 - Math.PI / 2;
                 const containerRect = container.getBoundingClientRect();
                 const containerRadius = containerRect.width ? (containerRect.width / 2) : 112;
-                const radius = Math.max(65, containerRadius - 40);
+                const radius = Math.max(65, containerRadius - 42);
                 const x = Math.cos(angle) * radius;
                 const y = Math.sin(angle) * radius;
                 
@@ -1573,106 +1907,430 @@
                 wrapper.style.transform = `translate(calc(-50% + ${x}px), calc(-50% + ${y}px))`;
 
                 const btn = document.createElement('button');
-                btn.className = 'bg-black/60 backdrop-blur-md border border-white/10 rounded-2xl p-2.5 flex flex-col items-center justify-center transition-all hover:scale-110 hover:bg-white/10 group shadow-lg';
+                btn.className = 'bg-black/70 backdrop-blur-md border border-white/15 rounded-2xl px-3 py-2 flex flex-col items-center justify-center transition-all hover:scale-110 hover:bg-white/10 hover:border-blue-400/50 group shadow-lg cursor-pointer';
                 btn.onclick = () => {
-                    document.getElementById('target-id-input').value = peerData.peerId;
-                    window.initiateConnection();
+                    const input = document.getElementById('target-id-input');
+                    if (input) input.value = peerData.peerId;
+                    connectToPeer(peerData.peerId, { expectedName: peerData.deviceName });
                 };
                 
                 const styleInfo = getIconForDevice(peerData.deviceName);
 
                 btn.innerHTML = `
-                    <div class="mb-1">
-                        <i class="ph-fill ${styleInfo.icon} text-3xl ${styleInfo.color} drop-shadow-md"></i>
+                    <div class="mb-0.5">
+                        <i class="ph-fill ${styleInfo.icon} text-2xl sm:text-3xl ${styleInfo.color} drop-shadow-md"></i>
                     </div>
-                    <span class="text-[10px] font-medium text-white w-16 truncate text-center opacity-80 group-hover:opacity-100">${peerData.deviceName}</span>
+                    <span class="text-[10px] font-medium text-white w-16 truncate text-center opacity-90 group-hover:opacity-100">${escapeHtml(peerData.deviceName)}</span>
+                    <span class="text-[9px] font-mono text-zinc-400">#${escapeHtml(peerData.peerId)}</span>
                 `;
                 wrapper.appendChild(btn);
                 container.appendChild(wrapper);
             });
         }
 
-        function initApp() {
-            // Register PWA Service Worker for Web Share Target
-            if ('serviceWorker' in navigator) {
-                navigator.serviceWorker.register('sw.js').catch(err => {
-                    console.warn('SW registration failed:', err);
-                });
+        // =========================================
+        // NETWORK / TURN RELAY CONFIGURATION
+        // =========================================
+        function getSavedTurnConfig() {
+            try {
+                return JSON.parse(localStorage.getItem('webdrop_turn_config') || 'null');
+            } catch(e) {
+                return null;
             }
+        }
 
-            myPin = Math.floor(10000 + Math.random() * 90000).toString();
-            document.getElementById('my-id-display').innerText = myPin;
-
-            initRadarService(myPin); 
-
-            peer = new Peer(myPin, {
-                debug: 1,
-                config: {
-                    iceServers: [
-                        { urls: 'stun:stun.l.google.com:19302' },
-                        { urls: 'stun:stun1.l.google.com:19302' },
-                        { urls: 'stun:stun2.l.google.com:19302' },
-                        { urls: 'stun:stun3.l.google.com:19302' },
-                        { urls: 'stun:stun4.l.google.com:19302' }
-                    ]
+        function updateRelayButtonUI() {
+            const label = document.getElementById('relay-btn-label');
+            const diagTurn = document.getElementById('diag-turn-status');
+            if (customTurnConfigured || serverTurnConfigured) {
+                if (label) label.innerHTML = `TURN Relay <span class="text-emerald-400">Active</span>`;
+                if (diagTurn) {
+                    const source = customTurnConfigured
+                        ? (serverTurnConfigured ? `Server (${serverTurnProvider}) + Custom` : 'Custom (Local)')
+                        : `Server (${serverTurnProvider || 'active'})`;
+                    diagTurn.innerText = source;
+                    diagTurn.className = 'font-mono text-emerald-400';
                 }
-            });
-
-            // Check for invite PIN in URL (?c=12345)
-            const urlParams = new URLSearchParams(window.location.search);
-            const invitePin = urlParams.get('c');
-            if (invitePin && /^\d{5}$/.test(invitePin)) {
-                const targetInput = document.getElementById('target-id-input');
-                if (targetInput) targetInput.value = invitePin;
-                const connectBtn = document.getElementById('connect-btn');
-                if (connectBtn) connectBtn.disabled = false;
-
-                peer.on('open', () => {
-                    updateAppStatus('online', 'Ready');
-                    updateAppStatus('connecting', `Pairing with ${invitePin}...`);
-                    setTimeout(() => {
-                        window.initiateConnection();
-                        window.history.replaceState({}, document.title, window.location.pathname);
-                    }, 500);
-                });
             } else {
-                peer.on('open', () => updateAppStatus('online', 'Ready'));
+                if (label) label.innerText = 'Network & TURN Relay';
+                if (diagTurn) {
+                    diagTurn.innerText = 'Direct P2P Only (STUN)';
+                    diagTurn.className = 'font-mono text-zinc-400';
+                }
+            }
+        }
+
+        async function loadIceServers() {
+            const servers = [...DEFAULT_STUN_SERVERS];
+            customTurnConfigured = false;
+            serverTurnConfigured = false;
+            serverTurnProvider = '';
+
+            // 1. Automatically fetch server-managed ephemeral TURN credentials from /api/turn (Vercel Function)
+            if (window.location.protocol === 'https:' || window.location.protocol === 'http:') {
+                try {
+                    const res = await fetchWithTimeout('/api/turn', 3500);
+                    if (res.ok) {
+                        const ct = res.headers.get('content-type') || '';
+                        if (ct.includes('application/json')) {
+                            const data = await res.json();
+                            if (Array.isArray(data?.iceServers) && data.iceServers.length > 0) {
+                                servers.length = 0;
+                                servers.push(...data.iceServers.filter(s => s && s.urls));
+                            }
+                            if (data?.turnConfigured) {
+                                serverTurnConfigured = true;
+                                serverTurnProvider = data.provider || 'relay';
+                            }
+                        }
+                    }
+                } catch (e) {
+                    // Static-only dev server without /api/turn: fall back silently to STUN + local config
+                }
             }
 
-            peer.on('disconnected', () => {
-                if (peer && !peer.destroyed) {
-                    if (meshPeers.size === 0) {
-                        updateAppStatus('connecting', 'Reconnecting...');
+            // 2. Append any user-configured local TURN settings
+            const cfg = getSavedTurnConfig();
+
+            if (cfg?.apiUrl) {
+                try {
+                    const res = await fetchWithTimeout(cfg.apiUrl, 4000);
+                    if (res.ok) {
+                        const data = await res.json();
+                        const list = Array.isArray(data) ? data : (Array.isArray(data.iceServers) ? data.iceServers : []);
+                        const valid = list.filter(s => s && s.urls);
+                        if (valid.length > 0) {
+                            servers.push(...valid);
+                            customTurnConfigured = true;
+                        }
                     }
-                    peer.reconnect();
+                } catch (e) {
+                    console.warn('Failed to fetch dynamic TURN credentials:', e);
+                }
+            }
+
+            if (cfg?.urls) {
+                const urlList = cfg.urls.split(',').map(s => s.trim()).filter(Boolean);
+                if (urlList.length > 0) {
+                    const entry = { urls: urlList.length === 1 ? urlList[0] : urlList };
+                    if (cfg.username) entry.username = cfg.username;
+                    if (cfg.credential) entry.credential = cfg.credential;
+                    servers.push(entry);
+                    customTurnConfigured = true;
+                }
+            }
+
+            activeIceServers = servers;
+            updateRelayButtonUI();
+            return servers;
+        }
+
+        window.openNetworkModal = () => {
+            const cfg = getSavedTurnConfig() || {};
+            const apiInput = document.getElementById('turn-api-url-input');
+            const urlInput = document.getElementById('turn-url-input');
+            const userInput = document.getElementById('turn-user-input');
+            const passInput = document.getElementById('turn-pass-input');
+            const sigEl = document.getElementById('diag-signaling-status');
+            const ipEl = document.getElementById('diag-public-ip');
+            const probeEl = document.getElementById('diag-probe-output');
+
+            if (apiInput) apiInput.value = cfg.apiUrl || '';
+            if (urlInput) urlInput.value = cfg.urls || '';
+            if (userInput) userInput.value = cfg.username || '';
+            if (passInput) passInput.value = cfg.credential || '';
+            if (probeEl) probeEl.classList.add('hidden');
+
+            if (sigEl) {
+                if (peerReady && peer && !peer.disconnected) {
+                    sigEl.innerText = `Online (PIN ${myPin})`;
+                    sigEl.className = 'font-mono text-emerald-400';
+                } else {
+                    sigEl.innerText = 'Reconnecting...';
+                    sigEl.className = 'font-mono text-amber-400';
+                }
+            }
+            if (ipEl) {
+                ipEl.innerText = window.myIp || 'Unavailable';
+                ipEl.className = window.myIp ? 'font-mono text-zinc-200' : 'font-mono text-amber-400';
+            }
+            updateRelayButtonUI();
+
+            const overlay = document.getElementById('network-modal-overlay');
+            const card = document.getElementById('network-modal-card');
+            overlay.classList.remove('hidden');
+            requestAnimationFrame(() => {
+                overlay.classList.remove('opacity-0');
+                card.classList.remove('scale-95');
+            });
+        };
+
+        window.closeNetworkModal = () => {
+            const overlay = document.getElementById('network-modal-overlay');
+            const card = document.getElementById('network-modal-card');
+            if (!overlay || !card) return;
+            overlay.classList.add('opacity-0');
+            card.classList.add('scale-95');
+            setTimeout(() => { overlay.classList.add('hidden'); }, 300);
+        };
+
+        window.saveNetworkSettings = async () => {
+            const apiUrl = (document.getElementById('turn-api-url-input')?.value || '').trim();
+            const urls = (document.getElementById('turn-url-input')?.value || '').trim();
+            const username = (document.getElementById('turn-user-input')?.value || '').trim();
+            const credential = (document.getElementById('turn-pass-input')?.value || '').trim();
+
+            if (!apiUrl && !urls) {
+                localStorage.removeItem('webdrop_turn_config');
+            } else {
+                localStorage.setItem('webdrop_turn_config', JSON.stringify({ apiUrl, urls, username, credential }));
+            }
+
+            await loadIceServers();
+            // Rebuild PeerJS with new iceServers if no active room connections
+            if (meshPeers.size === 0) {
+                initPeer(myPin);
+                showToast('Network settings saved and applied!', 'success');
+            } else {
+                showToast('Saved! Reconnect room for new ICE servers to take effect.', 'info');
+            }
+            window.closeNetworkModal();
+        };
+
+        window.clearNetworkSettings = async () => {
+            localStorage.removeItem('webdrop_turn_config');
+            ['turn-api-url-input', 'turn-url-input', 'turn-user-input', 'turn-pass-input'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) el.value = '';
+            });
+            await loadIceServers();
+            if (meshPeers.size === 0) initPeer(myPin);
+            showToast('Reset to default STUN servers', 'info');
+        };
+
+        window.testNetworkConnectivity = async () => {
+            const btn = document.getElementById('test-network-btn');
+            const out = document.getElementById('diag-probe-output');
+            if (!out) return;
+            if (btn) btn.disabled = true;
+            out.classList.remove('hidden');
+            out.innerText = 'Testing WebRTC ICE candidates (4s)...';
+
+            try {
+                // Start from active ICE servers (including server-managed /api/turn) plus any unsaved form overrides
+                const testServers = [...activeIceServers];
+                const apiUrl = (document.getElementById('turn-api-url-input')?.value || '').trim();
+                const urls = (document.getElementById('turn-url-input')?.value || '').trim();
+                const username = (document.getElementById('turn-user-input')?.value || '').trim();
+                const credential = (document.getElementById('turn-pass-input')?.value || '').trim();
+
+                if (apiUrl) {
+                    const res = await fetchWithTimeout(apiUrl, 4000);
+                    if (res.ok) {
+                        const data = await res.json();
+                        const list = Array.isArray(data) ? data : (Array.isArray(data.iceServers) ? data.iceServers : []);
+                        testServers.push(...list.filter(s => s && s.urls));
+                    }
+                }
+                if (urls) {
+                    const urlList = urls.split(',').map(s => s.trim()).filter(Boolean);
+                    if (urlList.length) {
+                        const e = { urls: urlList.length === 1 ? urlList[0] : urlList };
+                        if (username) e.username = username;
+                        if (credential) e.credential = credential;
+                        testServers.push(e);
+                    }
+                }
+
+                const pc = new RTCPeerConnection({ iceServers: testServers });
+                const counts = { host: 0, srflx: 0, relay: 0 };
+                let sawMdns = false;
+                let sawPublic = '';
+                pc.onicecandidate = (e) => {
+                    if (!e.candidate) return;
+                    const t = e.candidate.type;
+                    if (t in counts) counts[t]++;
+                    if (t === 'host' && e.candidate.candidate?.includes('.local')) sawMdns = true;
+                    if (t === 'srflx' && e.candidate.address) sawPublic = e.candidate.address;
+                };
+                pc.createDataChannel('probe');
+                const offer = await pc.createOffer();
+                await pc.setLocalDescription(offer);
+                await new Promise(resolve => {
+                    pc.onicegatheringstatechange = () => {
+                        if (pc.iceGatheringState === 'complete') resolve();
+                    };
+                    setTimeout(resolve, 4000);
+                });
+                pc.close();
+
+                const lines = [
+                    `LAN/Host: ${counts.host > 0 ? 'OK' : 'None'}${sawMdns ? ' (mDNS masked)' : ''}`,
+                    `STUN/NAT: ${counts.srflx > 0 ? `OK (${sawPublic || 'reachable'})` : 'Blocked'}`,
+                    `TURN Relay: ${counts.relay > 0 ? 'OK (Relay Ready!)' : 'Not configured / Unreachable'}`
+                ];
+                out.innerText = lines.join('\n');
+            } catch (err) {
+                out.innerText = `ICE probe failed: ${err.message}`;
+            } finally {
+                if (btn) btn.disabled = false;
+            }
+        };
+
+        // =========================================
+        // PEERJS LIFECYCLE & RESILIENT RECONNECTION
+        // =========================================
+        function clearPeerReconnectTimer() {
+            if (peerReconnectTimer) {
+                clearTimeout(peerReconnectTimer);
+                peerReconnectTimer = null;
+            }
+        }
+
+        function schedulePeerReconnect(reason = '') {
+            if (!peer || peer.destroyed) return;
+            if (peerReconnectTimer) return;
+
+            peerReady = false;
+            const delay = Math.min(15000, 1000 * Math.pow(1.6, peerReconnectAttempts));
+            peerReconnectAttempts++;
+
+            if (meshPeers.size === 0 && outgoingConns.size === 0) {
+                updateAppStatus('connecting', reason || 'Reconnecting...');
+            }
+
+            peerReconnectTimer = setTimeout(() => {
+                peerReconnectTimer = null;
+                if (!peer || peer.destroyed) return;
+                if (peer.disconnected) {
+                    try {
+                        peer.reconnect();
+                    } catch (e) {
+                        console.warn('PeerJS reconnect threw, re-initializing peer:', e);
+                        initPeer(myPin);
+                    }
+                } else if (!peer.open) {
+                    initPeer(myPin);
+                }
+            }, delay);
+        }
+
+        function isPeerSocketHealthy() {
+            if (!peer || peer.destroyed || peer.disconnected || !peer.open) return false;
+            const rawWs = peer.socket && peer.socket._socket;
+            if (rawWs && typeof rawWs.readyState === 'number' && rawWs.readyState !== WebSocket.OPEN) {
+                return false;
+            }
+            return true;
+        }
+
+        async function ensurePeerJsLoaded() {
+            if (typeof window.Peer !== 'undefined') return true;
+            const cdns = [
+                'https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js',
+                'https://unpkg.com/peerjs@1.5.5/dist/peerjs.min.js',
+                'https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js'
+            ];
+            for (const src of cdns) {
+                if (typeof window.Peer !== 'undefined') return true;
+                try {
+                    await new Promise((resolve, reject) => {
+                        const s = document.createElement('script');
+                        s.src = src;
+                        s.async = true;
+                        const t = setTimeout(() => { s.remove(); reject(new Error('timeout')); }, 6000);
+                        s.onload = () => { clearTimeout(t); resolve(); };
+                        s.onerror = () => { clearTimeout(t); s.remove(); reject(new Error('load failed')); };
+                        document.head.appendChild(s);
+                    });
+                    if (typeof window.Peer !== 'undefined') return true;
+                } catch (e) {
+                    console.warn('PeerJS CDN fallback failed:', src);
+                }
+            }
+            return typeof window.Peer !== 'undefined';
+        }
+
+        async function initPeer(pin) {
+            clearPeerReconnectTimer();
+            peerReady = false;
+
+            if (peer && !peer.destroyed) {
+                try { peer.destroy(); } catch(e){}
+            }
+
+            updateAppStatus('connecting', 'Connecting...');
+
+            const loaded = await ensurePeerJsLoaded();
+            if (!loaded) {
+                updateAppStatus('error', 'Signaling Library Failed');
+                showToast('Could not load PeerJS signaling library. Check internet or adblocker.', 'error');
+                return;
+            }
+
+            const currentPeer = new Peer(String(pin), {
+                debug: 1,
+                pingInterval: 5000,
+                config: {
+                    iceServers: activeIceServers,
+                    iceCandidatePoolSize: 4
+                }
+            });
+            peer = currentPeer;
+
+            currentPeer.on('open', (id) => {
+                if (peer !== currentPeer) return;
+                peerReady = true;
+                peerReconnectAttempts = 0;
+                clearPeerReconnectTimer();
+
+                // Broadcast live presence to Radar immediately now that our PIN is actually reachable
+                if (forceRadarUpdate) forceRadarUpdate();
+
+                if (meshPeers.size > 0) {
+                    updateAppStatus('connected', `Mesh: ${meshPeers.size} connected`);
+                } else if (outgoingConns.size === 0) {
+                    updateAppStatus('online', 'Ready');
+                }
+
+                // One-shot auto-connect from invite link (?c=12345) or queued click during wakeup
+                const autoPin = pendingInvitePin || pendingAutoConnectPin;
+                if (autoPin) {
+                    pendingInvitePin = null;
+                    pendingAutoConnectPin = null;
+                    if (autoPin !== myPin && !meshPeers.has(autoPin)) {
+                        const targetInput = document.getElementById('target-id-input');
+                        if (targetInput) targetInput.value = autoPin;
+                        setTimeout(() => {
+                            connectToPeer(autoPin);
+                            if (window.location.search.includes('c=')) {
+                                window.history.replaceState({}, document.title, window.location.pathname);
+                            }
+                        }, 300);
+                    }
                 }
             });
 
-            // Incoming connection handling
-            peer.on('connection', (connection) => {
-                // Buffer any early data messages arriving before user confirms modal
-                const earlyDataQueue = [];
-                const bufferListener = (data) => earlyDataQueue.push(data);
-                connection.on('data', bufferListener);
-                connection._earlyDataQueue = earlyDataQueue;
-                connection._bufferListener = bufferListener;
+            currentPeer.on('disconnected', () => {
+                if (peer !== currentPeer || currentPeer.destroyed) return;
+                peerReady = false;
+                schedulePeerReconnect('Reconnecting...');
+            });
 
-                connection.on('error', (err) => console.warn('Incoming conn error:', err));
-                connection.on('close', () => {
-                    if (pendingConn === connection) {
-                        pendingConn = null;
-                        const overlay = document.getElementById('security-modal-overlay');
-                        if (overlay) overlay.classList.add('hidden');
-                    }
-                });
+            currentPeer.on('close', () => {
+                if (peer !== currentPeer) return;
+                peerReady = false;
+            });
 
-                const deviceName = connection.metadata?.deviceName || 'Unknown Device';
-                pendingConn = connection;
-                showSecurityModal(connection.peer, deviceName);
+            // Incoming connection handling with glare resolution & multi-peer queueing
+            currentPeer.on('connection', (connection) => {
+                if (peer !== currentPeer) return;
+                handleIncomingPeerConnection(connection);
             });
 
             // Incoming Screen Cast Streams (PeerJS Media Calls)
-            peer.on('call', (call) => {
+            currentPeer.on('call', (call) => {
+                if (peer !== currentPeer) return;
                 if (call.metadata?.type === 'screencast') {
                     const hostName = call.metadata.hostName || 'Connected Device';
                     call.answer(); // Answer without sending return media
@@ -1687,37 +2345,103 @@
                 }
             });
 
-            peer.on('error', (err) => {
-                console.warn('PeerJS Error:', err);
+            currentPeer.on('error', (err) => {
+                if (peer !== currentPeer) return;
+                console.warn('PeerJS Error:', err.type, err);
+
                 if (err.type === 'peer-unavailable') {
-                    showToast('Device not found. Please verify the 5-digit PIN.', 'warn');
-                    if (meshPeers.size === 0) {
+                    // Extract unavailable peer PIN from error message if possible
+                    const m = (err.message || '').match(/peer\s+(\d{5})/i);
+                    const failedPin = m ? m[1] : null;
+                    if (failedPin && outgoingConns.has(failedPin)) {
+                        cleanupOutgoingConnection(failedPin, true);
+                    } else if (outgoingConns.size === 1) {
+                        const onlyPin = Array.from(outgoingConns.keys())[0];
+                        cleanupOutgoingConnection(onlyPin, true);
+                    }
+                    showToast('Device not found. Make sure WebDrop is open on both devices and verify the 5-digit PIN.', 'warn');
+                    if (meshPeers.size === 0 && outgoingConns.size === 0) {
                         updateAppStatus('error', 'Device not found');
-                        setTimeout(() => { if (meshPeers.size === 0) updateAppStatus('online', 'Ready'); }, 3000);
+                        setTimeout(() => {
+                            if (meshPeers.size === 0 && outgoingConns.size === 0 && peerReady) {
+                                updateAppStatus('online', 'Ready');
+                            }
+                        }, 3000);
                     }
                 } else if (err.type === 'unavailable-id') {
-                    console.warn('PIN collision on PeerJS server, picking new PIN...');
+                    console.warn('PIN collision on PeerJS server, rotating PIN cleanly...');
                     myPin = Math.floor(10000 + Math.random() * 90000).toString();
-                    document.getElementById('my-id-display').innerText = myPin;
-                    try { peer.destroy(); } catch(e){}
-                    setTimeout(initApp, 500);
-                } else if (err.type === 'network' || err.type === 'server-error') {
-                    if (meshPeers.size === 0) {
-                        updateAppStatus('error', 'Network Error');
-                    }
-                    setTimeout(() => {
-                        if (peer && !peer.destroyed && peer.disconnected) {
-                            peer.reconnect();
-                        }
-                    }, 3000);
+                    const pinDisplay = document.getElementById('my-id-display');
+                    if (pinDisplay) pinDisplay.innerText = myPin;
+                    const qrPin = document.getElementById('qr-modal-pin');
+                    if (qrPin) qrPin.innerText = myPin;
+                    const addPin = document.getElementById('add-peer-modal-pin');
+                    if (addPin) addPin.innerText = myPin;
+                    updateRadarPin(myPin);
+                    setTimeout(() => initPeer(myPin), 400);
+                } else if (['network', 'server-error', 'socket-error', 'socket-closed', 'disconnected'].includes(err.type)) {
+                    peerReady = false;
+                    schedulePeerReconnect('Reconnecting...');
+                } else if (err.type === 'webrtc') {
+                    showToast('WebRTC connection error. Check firewall or VPN settings.', 'error');
+                    showConnectionHelpBanner('WebRTC Connection Failed', 'Direct peer-to-peer transport encountered an error. If you are on a VPN, cellular network, or strict Wi-Fi, try disabling VPN or configuring a TURN relay.');
                 } else {
-                    if (meshPeers.size === 0) {
+                    if (meshPeers.size === 0 && outgoingConns.size === 0) {
                         updateAppStatus('error', 'Connection Error');
-                        setTimeout(() => { if (meshPeers.size === 0) updateAppStatus('online', 'Ready'); }, 3000);
+                        setTimeout(() => {
+                            if (meshPeers.size === 0 && outgoingConns.size === 0 && peerReady) {
+                                updateAppStatus('online', 'Ready');
+                            }
+                        }, 3000);
                     }
                 }
             });
-            
+        }
+
+        async function initApp() {
+            if (appInitialized) return;
+            appInitialized = true;
+
+            // Register PWA Service Worker for Web Share Target
+            if ('serviceWorker' in navigator) {
+                navigator.serviceWorker.register('sw.js').catch(err => {
+                    console.warn('SW registration failed:', err);
+                });
+            }
+
+            myPin = Math.floor(10000 + Math.random() * 90000).toString();
+            document.getElementById('my-id-display').innerText = myPin;
+
+            // Check for invite PIN in URL (?c=12345)
+            const urlParams = new URLSearchParams(window.location.search);
+            const invitePin = urlParams.get('c');
+            if (invitePin && /^\d{5}$/.test(invitePin)) {
+                pendingInvitePin = invitePin;
+                const targetInput = document.getElementById('target-id-input');
+                if (targetInput) targetInput.value = invitePin;
+            }
+
+            // Load STUN + optional custom TURN servers BEFORE initializing PeerJS
+            await loadIceServers();
+
+            // Start radar discovery & PeerJS signaling concurrently
+            initRadarService(myPin);
+            initPeer(myPin);
+
+            // Clean release of Firestore presence and PeerJS PIN on tab close (skip bfcache pagehide)
+            const cleanupOnUnload = () => {
+                if (currentPresenceRef) {
+                    try { deleteDoc(currentPresenceRef); } catch(e){}
+                }
+                if (peer && !peer.destroyed) {
+                    try { peer.destroy(); } catch(e){}
+                }
+            };
+            window.addEventListener('pagehide', (e) => {
+                if (!e.persisted) cleanupOnUnload();
+            });
+            window.addEventListener('beforeunload', cleanupOnUnload);
+
             checkOPFSSupport();
             updateDeviceNameUI(getSavedDeviceName());
             setupDragAndDrop();
@@ -1734,7 +2458,8 @@
                 { id: 'e2ee-modal-overlay', close: window.closeE2eeModal },
                 { id: 'add-peer-modal-overlay', close: window.closeAddPeerModal },
                 { id: 'screencast-modal-overlay', close: window.closeScreencastModal },
-                { id: 'offline-modal-overlay', close: window.closeOfflineModal }
+                { id: 'offline-modal-overlay', close: window.closeOfflineModal },
+                { id: 'network-modal-overlay', close: window.closeNetworkModal }
             ];
 
             overlays.forEach(({ id, close }) => {
@@ -1755,6 +2480,7 @@
                     window.closeAddPeerModal();
                     window.closeScreencastModal();
                     window.closeOfflineModal();
+                    window.closeNetworkModal();
                 }
             });
         }
@@ -1775,7 +2501,7 @@
             }
 
             toast.className = `flex items-center gap-2 px-4 py-2.5 rounded-full border shadow-2xl text-xs font-medium backdrop-blur-md transition-all duration-300 transform -translate-y-2 opacity-0 pointer-events-auto ${color}`;
-            toast.innerHTML = `<i class="ph-bold ${icon} text-base shrink-0"></i> <span>${message}</span>`;
+            toast.innerHTML = `<i class="ph-bold ${icon} text-base shrink-0"></i> <span>${escapeHtml(String(message))}</span>`;
             container.appendChild(toast);
 
             requestAnimationFrame(() => {
@@ -1785,7 +2511,21 @@
             setTimeout(() => {
                 toast.classList.add('-translate-y-2', 'opacity-0');
                 setTimeout(() => { toast.remove(); }, 300);
-            }, 3000);
+            }, 3500);
+        }
+
+        function showConnectionHelpBanner(title, desc) {
+            const banner = document.getElementById('connection-help-banner');
+            const titleEl = document.getElementById('connection-help-title');
+            const descEl = document.getElementById('connection-help-desc');
+            if (titleEl && title) titleEl.innerText = title;
+            if (descEl && desc) descEl.innerText = desc;
+            if (banner) banner.classList.remove('hidden');
+        }
+
+        function hideConnectionHelpBanner() {
+            const banner = document.getElementById('connection-help-banner');
+            if (banner) banner.classList.add('hidden');
         }
 
         function updateDeviceNameUI(name) {
@@ -1840,11 +2580,24 @@
         window.handleTargetPinInput = (e) => {
             const val = e.target.value.replace(/\D/g, '').slice(0, 5);
             e.target.value = val;
-            const connectBtn = document.getElementById('connect-btn');
-            if (connectBtn) {
-                connectBtn.disabled = val.length !== 5;
-            }
+            updateConnectingControlsUI();
         };
+
+        function updateConnectingControlsUI() {
+            const connectBtn = document.getElementById('connect-btn');
+            const cancelBtn = document.getElementById('cancel-connect-btn');
+            const targetInput = document.getElementById('target-id-input');
+            const pinVal = targetInput ? targetInput.value.trim() : '';
+            const isDialing = outgoingConns.size > 0;
+
+            if (connectBtn) {
+                connectBtn.disabled = !peerReady || isDialing || pinVal.length !== 5;
+            }
+            if (cancelBtn) {
+                if (isDialing) cancelBtn.classList.remove('hidden');
+                else cancelBtn.classList.add('hidden');
+            }
+        }
 
         let qrCodeInstance = null;
         window.showQrModal = () => {
@@ -1882,21 +2635,44 @@
             setTimeout(() => { overlay.classList.add('hidden'); }, 300);
         };
 
-
-
         function setupVisibilityHandler() {
+            const ensureAliveOnResume = () => {
+                if (!peer || peer.destroyed) {
+                    if (myPin) initPeer(myPin);
+                } else if (!isPeerSocketHealthy()) {
+                    peerReady = false;
+                    peerReconnectAttempts = 0;
+                    clearPeerReconnectTimer();
+                    if (meshPeers.size === 0) updateAppStatus('connecting', 'Waking up...');
+                    if (peer.disconnected) {
+                        try { peer.reconnect(); } catch(e) { initPeer(myPin); }
+                    } else {
+                        // Half-open dead WebSocket (common on iOS/iPadOS Safari after app switch)
+                        initPeer(myPin);
+                    }
+                }
+                if (forceRadarUpdate) forceRadarUpdate();
+                checkSharedTargetItems();
+            };
+
             document.addEventListener('visibilitychange', () => {
                 if (document.visibilityState === 'visible') {
-                    if (peer && peer.disconnected && !peer.destroyed) {
-                        updateAppStatus('connecting', 'Waking up...');
-                        peer.reconnect();
-                    }
-                    if (forceRadarUpdate) forceRadarUpdate();
-                    checkSharedTargetItems();
+                    ensureAliveOnResume();
                 }
+            });
+
+            window.addEventListener('pageshow', (e) => {
+                if (e.persisted) ensureAliveOnResume();
+            });
+
+            window.addEventListener('online', () => {
+                ensureAliveOnResume();
             });
         }
 
+        // =========================================
+        // CONNECTION HANDSHAKE, GLARE & ICE ENGINE
+        // =========================================
         function showSecurityModal(peerId, deviceName) {
             const styleInfo = getIconForDevice(deviceName);
             document.getElementById('incoming-device-name').innerText = deviceName;
@@ -1913,71 +2689,455 @@
             });
         }
 
-        window.acceptConnection = () => {
+        function hideSecurityModal() {
             const overlay = document.getElementById('security-modal-overlay');
-            if (overlay) overlay.classList.add('opacity-0');
             const card = document.getElementById('security-modal-card');
-            if (card) card.classList.add('scale-95');
-            setTimeout(() => { 
-                if (overlay) overlay.classList.add('hidden'); 
-                if (pendingConn) {
-                    const connToSetup = pendingConn;
-                    pendingConn = null;
-                    setupActiveConnection(connToSetup);
-                }
-            }, 300);
-        };
-
-        window.declineConnection = () => {
-            const overlay = document.getElementById('security-modal-overlay');
             if (overlay) overlay.classList.add('opacity-0');
-            const card = document.getElementById('security-modal-card');
             if (card) card.classList.add('scale-95');
-            setTimeout(() => { 
-                if (overlay) overlay.classList.add('hidden'); 
-                if (pendingConn) {
-                    try { pendingConn.close(); } catch(e){}
-                    pendingConn = null;
-                }
-            }, 300);
-        };
+            setTimeout(() => {
+                if (overlay && !pendingConn) overlay.classList.add('hidden');
+            }, 250);
+        }
 
-        let connectionTimer = null;
-        window.initiateConnection = () => {
-            const targetInput = document.getElementById('target-id-input');
-            const targetPin = targetInput ? targetInput.value.trim() : '';
-            if (targetPin.length !== 5 || targetPin === myPin) {
-                showToast('Please enter a valid 5-digit PIN', 'warn');
+        function showNextQueuedIncomingConnection() {
+            if (pendingConn) return;
+            while (pendingConnQueue.length > 0) {
+                const next = pendingConnQueue.shift();
+                if (!next || next._closedEarly) continue;
+                pendingConn = next;
+                const deviceName = next.metadata?.deviceName || 'Unknown Device';
+                showSecurityModal(next.peer, deviceName);
+                return;
+            }
+        }
+
+        function handleIncomingPeerConnection(connection) {
+            const remotePeerId = connection.peer;
+
+            // Already connected with an open channel to this exact peer
+            const existing = meshPeers.get(remotePeerId);
+            if (existing && existing.conn && existing.conn.open) {
+                try { connection.close(); } catch(e){}
                 return;
             }
 
+            // Buffer any early data messages arriving before user confirms modal
+            const earlyDataQueue = [];
+            const bufferListener = (data) => {
+                // Ignore peer handshake control messages if buffered
+                if (typeof data === 'string') {
+                    try {
+                        const parsed = JSON.parse(data);
+                        if (parsed.type === 'conn_glare') return;
+                    } catch(e){}
+                }
+                earlyDataQueue.push(data);
+            };
+            connection.on('data', bufferListener);
+            connection._earlyDataQueue = earlyDataQueue;
+            connection._bufferListener = bufferListener;
+
+            // Simultaneous connect (glare) resolution: both devices dialed each other!
+            const glareExp = glareAutoAccept.get(remotePeerId);
+            if (glareExp && Date.now() < glareExp) {
+                glareAutoAccept.delete(remotePeerId);
+                cleanupOutgoingConnection(remotePeerId, true);
+                finalizeReceiverAcceptance(connection);
+                return;
+            }
+            if (outgoingConns.has(remotePeerId)) {
+                if (String(myPin) < String(remotePeerId)) {
+                    // Smaller PIN keeps its outgoing connection; politely close incoming duplicate
+                    const sendGlareAndClose = () => {
+                        try { connection.send(JSON.stringify({ type: 'conn_glare' })); } catch(e){}
+                        setTimeout(() => { try { connection.close(); } catch(e){} }, 100);
+                    };
+                    if (connection.open) sendGlareAndClose();
+                    else connection.on('open', sendGlareAndClose);
+                    return;
+                } else {
+                    // Larger PIN cancels its outgoing attempt and auto-accepts incoming (user already clicked Connect!)
+                    cleanupOutgoingConnection(remotePeerId, true);
+                    finalizeReceiverAcceptance(connection);
+                    return;
+                }
+            }
+
+            // Notify initiator as soon as DataChannel opens that we are awaiting user approval (and send our real deviceName)
+            const notifyPending = () => {
+                if (connection._acceptedByUser || connection._declinedByUser) return;
+                if (connection.open) {
+                    try {
+                        connection.send(JSON.stringify({
+                            type: 'conn_pending',
+                            deviceName: getSavedDeviceName()
+                        }));
+                    } catch(e){}
+                }
+            };
+            if (connection.open) notifyPending();
+            else connection.on('open', notifyPending);
+
+            connection.on('error', (err) => console.warn('Incoming conn error:', remotePeerId, err));
+            connection.on('close', () => {
+                connection._closedEarly = true;
+                if (pendingConn === connection) {
+                    pendingConn = null;
+                    hideSecurityModal();
+                    showNextQueuedIncomingConnection();
+                } else {
+                    const idx = pendingConnQueue.indexOf(connection);
+                    if (idx !== -1) pendingConnQueue.splice(idx, 1);
+                }
+            });
+
+            if (pendingConn) {
+                // Queue instead of overwriting an active approval modal
+                pendingConnQueue.push(connection);
+                return;
+            }
+
+            pendingConn = connection;
+            const deviceName = connection.metadata?.deviceName || 'Unknown Device';
+            showSecurityModal(remotePeerId, deviceName);
+        }
+
+        function finalizeReceiverAcceptance(connToSetup) {
+            if (!connToSetup) return;
+            connToSetup._acceptedByUser = true;
+
+            const completeActivation = () => {
+                if (connToSetup._acceptTimeout) {
+                    clearTimeout(connToSetup._acceptTimeout);
+                    connToSetup._acceptTimeout = null;
+                }
+                if (connToSetup._closedEarly || !connToSetup.open) return;
+                try {
+                    connToSetup.send(JSON.stringify({
+                        type: 'conn_accepted',
+                        deviceName: getSavedDeviceName()
+                    }));
+                } catch(e){}
+                setupActiveConnection(connToSetup);
+            };
+
+            if (connToSetup.open) {
+                completeActivation();
+            } else {
+                // DataChannel is still completing WebRTC ICE negotiation — show clear status & timeout!
+                if (meshPeers.size === 0) {
+                    updateAppStatus('connecting', 'Establishing P2P link...');
+                }
+                showToast('Finalizing peer-to-peer connection...', 'info');
+
+                connToSetup.on('open', completeActivation);
+
+                connToSetup.on('iceStateChanged', (state) => {
+                    if (state === 'failed') {
+                        if (connToSetup._acceptTimeout) clearTimeout(connToSetup._acceptTimeout);
+                        diagnoseIceFailure(connToSetup.peerConnection);
+                        try { connToSetup.close(); } catch(e){}
+                        if (meshPeers.size === 0 && peerReady) updateAppStatus('online', 'Ready');
+                    }
+                });
+
+                connToSetup.on('close', () => {
+                    if (connToSetup._acceptTimeout) clearTimeout(connToSetup._acceptTimeout);
+                    if (!connToSetup._webdropActivated && meshPeers.size === 0 && peerReady) {
+                        updateAppStatus('online', 'Ready');
+                    }
+                });
+
+                connToSetup._acceptTimeout = setTimeout(async () => {
+                    if (!connToSetup._webdropActivated) {
+                        await diagnoseIceFailure(connToSetup.peerConnection);
+                        try { connToSetup.close(); } catch(e){}
+                        if (meshPeers.size === 0 && peerReady) updateAppStatus('online', 'Ready');
+                    }
+                }, 18000);
+            }
+        }
+
+        window.acceptConnection = () => {
+            const connToSetup = pendingConn;
+            pendingConn = null;
+            hideSecurityModal();
+            if (connToSetup) {
+                finalizeReceiverAcceptance(connToSetup);
+            }
+            setTimeout(showNextQueuedIncomingConnection, 300);
+        };
+
+        window.declineConnection = () => {
+            const connToDecline = pendingConn;
+            pendingConn = null;
+            hideSecurityModal();
+            if (connToDecline) {
+                connToDecline._declinedByUser = true;
+                if (connToDecline.open) {
+                    try { connToDecline.send(JSON.stringify({ type: 'conn_declined' })); } catch(e){}
+                }
+                setTimeout(() => {
+                    try { connToDecline.close(); } catch(e){}
+                }, 80);
+            }
+            setTimeout(showNextQueuedIncomingConnection, 300);
+        };
+
+        async function diagnoseIceFailure(pc) {
+            let blockedByNatOrVpn = false;
+            let reqSent = 0;
+            let respRecv = 0;
+
+            if (pc && typeof pc.getStats === 'function') {
+                try {
+                    const stats = await pc.getStats();
+                    stats.forEach(r => {
+                        if (r.type === 'candidate-pair') {
+                            reqSent += (r.requestsSent || 0);
+                            respRecv += (r.responsesReceived || 0);
+                        }
+                    });
+                    if (reqSent > 0 && respRecv === 0) {
+                        blockedByNatOrVpn = true;
+                    }
+                } catch(e){}
+            }
+
+            if (blockedByNatOrVpn) {
+                showToast('Direct P2P blocked by VPN, CGNAT, or firewall.', 'error');
+                showConnectionHelpBanner(
+                    'Direct P2P Blocked by Network / VPN',
+                    'Signaling succeeded, but direct UDP packets got zero replies. Disable any active VPN / iCloud Private Relay, put both devices on the same Wi-Fi, or configure a free TURN relay.'
+                );
+            } else {
+                showToast('Connection timed out. Verify both devices are online and retry.', 'warn');
+                showConnectionHelpBanner(
+                    'Connection Timed Out',
+                    'Could not complete WebRTC handshake. Ensure WebDrop is open in the foreground on both devices, or test ICE connectivity in Network & TURN Relay.'
+                );
+            }
+        }
+
+        function cleanupOutgoingConnection(targetPin, closeConn = false) {
+            const entry = outgoingConns.get(targetPin);
+            if (!entry) return;
+            outgoingConns.delete(targetPin);
+            if (entry.timer) clearTimeout(entry.timer);
+            if (entry.legacyTimer) clearTimeout(entry.legacyTimer);
+            if (entry.iceCheckTimer) clearTimeout(entry.iceCheckTimer);
+            if (closeConn && entry.conn) {
+                entry.conn._cancelledByInitiator = true;
+                try { entry.conn.close(); } catch(e){}
+            }
+            if (entry.fromAddModal) {
+                const btn = document.getElementById('add-peer-connect-btn');
+                const input = document.getElementById('add-peer-input');
+                if (btn) btn.disabled = !input || input.value.trim().length !== 5 || !peerReady;
+            }
+            updateConnectingControlsUI();
+        }
+
+        window.cancelOutgoingConnections = (silent = false) => {
+            const pins = Array.from(outgoingConns.keys());
+            pins.forEach(pin => cleanupOutgoingConnection(pin, true));
+            if (meshPeers.size === 0) {
+                updateAppStatus(peerReady ? 'online' : 'connecting', peerReady ? 'Ready' : 'Reconnecting...');
+            } else {
+                updateAppStatus('connected', `Mesh: ${meshPeers.size} connected`);
+            }
+            if (!silent && pins.length > 0) {
+                showToast('Connection attempt cancelled', 'info');
+            }
+        };
+
+        function connectToPeer(targetPin, options = {}) {
+            const { fromAddModal = false, expectedName = '' } = options;
+            targetPin = String(targetPin || '').trim();
+
+            if (!/^\d{5}$/.test(targetPin)) {
+                showToast('Please enter a valid 5-digit PIN', 'warn');
+                return;
+            }
+            if (targetPin === myPin) {
+                showToast('You cannot connect to your own PIN', 'warn');
+                return;
+            }
             if (meshPeers.has(targetPin)) {
                 showToast(`Already connected to ${targetPin}`, 'info');
                 return;
             }
-            
-            updateAppStatus('connecting', `Connecting to ${targetPin}...`);
-            const connection = peer.connect(targetPin, { 
-                reliable: true,
-                metadata: { deviceName: getSavedDeviceName() }
-            });
-            connection.isInitiator = true;
+            if (outgoingConns.has(targetPin)) {
+                showToast(`Already connecting to ${targetPin}...`, 'info');
+                return;
+            }
 
-            if (connectionTimer) clearTimeout(connectionTimer);
-            connectionTimer = setTimeout(() => {
-                if (!meshPeers.has(targetPin)) {
-                    showToast('Connection timed out. Check PIN and network.', 'warn');
-                    if (meshPeers.size === 0) updateAppStatus('online', 'Ready');
-                    else updateAppStatus('connected', `Mesh: ${meshPeers.size} connected`);
+            // Ensure PeerJS signaling socket is alive before calling peer.connect()
+            if (!isPeerSocketHealthy()) {
+                pendingAutoConnectPin = targetPin;
+                showToast('Waking up signaling server, will connect automatically...', 'info');
+                if (!peer || peer.destroyed) initPeer(myPin);
+                else if (peer.disconnected) {
+                    try { peer.reconnect(); } catch(e) { initPeer(myPin); }
+                } else {
+                    initPeer(myPin);
                 }
-            }, 30000);
-            
+                return;
+            }
+
+            hideConnectionHelpBanner();
+
+            // Look up cached radar name for a friendlier connecting label
+            const radarHit = Array.from(radarPeersCache.values()).find(p => p.peerId === targetPin);
+            const initialRemoteName = expectedName || radarHit?.deviceName || targetPin;
+
+            if (fromAddModal) {
+                const btn = document.getElementById('add-peer-connect-btn');
+                if (btn) btn.disabled = true;
+                showToast(`Connecting to ${initialRemoteName}...`, 'info');
+            } else {
+                updateAppStatus('connecting', `Signaling ${initialRemoteName}...`);
+            }
+
+            let connection;
+            try {
+                connection = peer.connect(targetPin, {
+                    reliable: true,
+                    metadata: { deviceName: getSavedDeviceName() }
+                });
+            } catch (err) {
+                showToast(`Could not start connection: ${err.message}`, 'error');
+                if (meshPeers.size === 0 && peerReady) updateAppStatus('online', 'Ready');
+                updateConnectingControlsUI();
+                return;
+            }
+
+            connection.isInitiator = true;
+            const entry = {
+                conn: connection,
+                timer: null,
+                legacyTimer: null,
+                iceCheckTimer: null,
+                fromAddModal,
+                remoteName: initialRemoteName,
+                awaitingApproval: false,
+                earlyQueue: []
+            };
+            outgoingConns.set(targetPin, entry);
+            updateConnectingControlsUI();
+
+            const resetStatusAfterFailure = () => {
+                if (meshPeers.size === 0 && outgoingConns.size === 0) {
+                    updateAppStatus(peerReady ? 'online' : 'connecting', peerReady ? 'Ready' : 'Reconnecting...');
+                } else if (meshPeers.size > 0) {
+                    updateAppStatus('connected', `Mesh: ${meshPeers.size} connected`);
+                }
+            };
+
+            const activateInitiator = (confirmedName) => {
+                if (connection._webdropActivated || connection._cancelledByInitiator) return;
+                if (entry.earlyListener) {
+                    try { if (connection.off) connection.off('data', entry.earlyListener); } catch(e){}
+                }
+                connection._earlyDataQueue = entry.earlyQueue;
+                cleanupOutgoingConnection(targetPin, false);
+                if (fromAddModal) {
+                    window.closeAddPeerModal();
+                    const addInput = document.getElementById('add-peer-input');
+                    if (addInput) addInput.value = '';
+                }
+                setupActiveConnection(connection, confirmedName || entry.remoteName);
+            };
+
+            // Listen for handshake control messages (conn_pending / conn_accepted / conn_declined / conn_glare)
+            const earlyListener = (data) => {
+                if (connection._webdropActivated || connection._cancelledByInitiator) return;
+                if (typeof data === 'string') {
+                    try {
+                        const msg = JSON.parse(data);
+                        if (msg.type === 'conn_pending') {
+                            entry.awaitingApproval = true;
+                            if (msg.deviceName) entry.remoteName = msg.deviceName;
+                            if (entry.legacyTimer) { clearTimeout(entry.legacyTimer); entry.legacyTimer = null; }
+                            if (entry.timer) clearTimeout(entry.timer);
+                            // Give the remote user 45s to tap Accept
+                            entry.timer = setTimeout(() => {
+                                if (!connection._webdropActivated && outgoingConns.has(targetPin)) {
+                                    cleanupOutgoingConnection(targetPin, true);
+                                    showToast(`No response from ${entry.remoteName}. Ask them to tap Accept.`, 'warn');
+                                    resetStatusAfterFailure();
+                                }
+                            }, 45000);
+                            if (meshPeers.size === 0) {
+                                updateAppStatus('connecting', `Waiting for ${entry.remoteName} to accept...`);
+                            }
+                            showToast(`Connected! Waiting for ${entry.remoteName} to tap Accept...`, 'info');
+                            return;
+                        }
+                        if (msg.type === 'conn_accepted') {
+                            activateInitiator(msg.deviceName || entry.remoteName);
+                            return;
+                        }
+                        if (msg.type === 'conn_declined') {
+                            cleanupOutgoingConnection(targetPin, true);
+                            showToast(`${entry.remoteName} declined the connection.`, 'warn');
+                            resetStatusAfterFailure();
+                            return;
+                        }
+                        if (msg.type === 'conn_glare') {
+                            // Other side is keeping its connection; auto-accept when its incoming connection arrives
+                            glareAutoAccept.set(targetPin, Date.now() + 10000);
+                            cleanupOutgoingConnection(targetPin, true);
+                            return;
+                        }
+                        // Any real app data (e.g. from legacy webdrop_p2p_transfer.html) activates immediately
+                        entry.earlyQueue.push(data);
+                        activateInitiator(entry.remoteName);
+                        return;
+                    } catch(e){}
+                }
+                entry.earlyQueue.push(data);
+            };
+            entry.earlyListener = earlyListener;
+            connection.on('data', earlyListener);
+
+            // Initial WebRTC ICE + signaling timeout (20s)
+            entry.timer = setTimeout(async () => {
+                if (!connection._webdropActivated && outgoingConns.has(targetPin)) {
+                    const pc = connection.peerConnection;
+                    cleanupOutgoingConnection(targetPin, true);
+                    await diagnoseIceFailure(pc);
+                    resetStatusAfterFailure();
+                }
+            }, 20000);
+
+            // Track WebRTC ICE state transitions for clear progress & immediate failure detection
+            connection.on('iceStateChanged', async (state) => {
+                if (connection._webdropActivated || connection._cancelledByInitiator) return;
+                if (state === 'checking') {
+                    if (meshPeers.size === 0 && !entry.awaitingApproval) {
+                        updateAppStatus('connecting', `Establishing P2P link...`);
+                    }
+                } else if (state === 'failed') {
+                    const pc = connection.peerConnection;
+                    cleanupOutgoingConnection(targetPin, true);
+                    await diagnoseIceFailure(pc);
+                    resetStatusAfterFailure();
+                }
+            });
+
             const handleOpen = () => {
-                if (connectionTimer) {
-                    clearTimeout(connectionTimer);
-                    connectionTimer = null;
+                if (connection._webdropActivated || connection._cancelledByInitiator) return;
+                if (meshPeers.size === 0 && !entry.awaitingApproval) {
+                    updateAppStatus('connecting', `Waiting for ${entry.remoteName}...`);
                 }
-                setupActiveConnection(connection);
+                // Backwards compatibility: if remote is legacy webdrop_p2p_transfer.html (doesn't send conn_pending/conn_accepted),
+                // auto-promote after 900ms once DataChannel is open
+                entry.legacyTimer = setTimeout(() => {
+                    if (!entry.awaitingApproval && !connection._webdropActivated && connection.open) {
+                        activateInitiator(entry.remoteName);
+                    }
+                }, 900);
             };
 
             if (connection.open) {
@@ -1986,31 +3146,56 @@
                 connection.on('open', handleOpen);
             }
 
+            connection.on('close', () => {
+                if (connection._webdropActivated || connection._cancelledByInitiator) return;
+                const wasAwaiting = entry.awaitingApproval;
+                cleanupOutgoingConnection(targetPin, false);
+                if (wasAwaiting) {
+                    showToast(`Connection closed by ${entry.remoteName}.`, 'warn');
+                }
+                resetStatusAfterFailure();
+            });
+
             connection.on('error', (err) => {
                 console.warn('Peer connection error:', targetPin, err);
-                if (connectionTimer) {
-                    clearTimeout(connectionTimer);
-                    connectionTimer = null;
-                }
-                if (meshPeers.size === 0) updateAppStatus('online', 'Ready');
+                if (connection._webdropActivated || connection._cancelledByInitiator) return;
+                cleanupOutgoingConnection(targetPin, true);
+                showToast(`Could not connect to ${entry.remoteName}.`, 'error');
+                resetStatusAfterFailure();
             });
+        }
+
+        window.initiateConnection = () => {
+            const targetInput = document.getElementById('target-id-input');
+            const targetPin = targetInput ? targetInput.value.trim() : '';
+            connectToPeer(targetPin);
         };
 
-        function setupActiveConnection(connection) {
+        function setupActiveConnection(connection, overrideRemoteName = '') {
             if (!connection) return;
+            if (connection._webdropActivated) return;
             if (!connection.open) {
-                connection.on('open', () => setupActiveConnection(connection));
+                connection.on('open', () => setupActiveConnection(connection, overrideRemoteName));
                 return;
             }
 
-            if (connectionTimer) {
-                clearTimeout(connectionTimer);
-                connectionTimer = null;
-            }
+            connection._webdropActivated = true;
+            hideConnectionHelpBanner();
 
             const peerId = connection.peer;
-            const deviceName = connection.metadata?.deviceName || peerId;
+            // On initiator, connection.metadata holds OUR OWN name, so use overrideRemoteName or radar cache!
+            const radarHit = Array.from(radarPeersCache.values()).find(p => p.peerId === peerId);
+            const deviceName = overrideRemoteName
+                || (!connection.isInitiator ? connection.metadata?.deviceName : '')
+                || radarHit?.deviceName
+                || `Device ${peerId}`;
             const styleInfo = getIconForDevice(deviceName);
+
+            // Clean up any prior connection record for this peerId
+            const prevPeer = meshPeers.get(peerId);
+            if (prevPeer && prevPeer.conn && prevPeer.conn !== connection) {
+                try { prevPeer.conn.close(); } catch(e){}
+            }
 
             const peerRecord = {
                 id: peerId,
@@ -2021,16 +3206,18 @@
             };
 
             meshPeers.set(peerId, peerRecord);
-            pendingConn = null;
+            if (pendingConn === connection) pendingConn = null;
 
             // Remove early buffer listener and bind active incoming data handler
             if (connection._bufferListener) {
                 try {
                     if (connection.off) connection.off('data', connection._bufferListener);
+                    else if (connection.removeListener) connection.removeListener('data', connection._bufferListener);
                 } catch(e) {}
+                connection._bufferListener = null;
             }
             connection.on('data', (data) => handleIncomingData(data, peerId));
-            connection.on('close', () => window.disconnectPeer(peerId));
+            connection.on('close', () => window.disconnectPeer(peerId, connection));
             connection.on('error', (err) => console.warn('Conn error for peer:', peerId, err));
 
             // Replay any early data messages received during handshake / modal
@@ -2049,23 +3236,19 @@
         }
 
         function updateAppStatus(status, text) {
+            appStatusState = status;
             const dot = document.getElementById('status-dot');
             const txt = document.getElementById('status-text');
-            const connectBtn = document.getElementById('connect-btn');
-            const targetInput = document.getElementById('target-id-input');
             
             if (txt) txt.innerText = text;
             
             let bgColor = 'bg-yellow-500 animate-pulse'; 
-            if(status === 'online') bgColor = 'bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.5)]';
-            if(status === 'connected') bgColor = 'bg-blue-500 shadow-[0_0_8px_rgba(59,130,246,0.5)]';
-            if(status === 'error') bgColor = 'bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.5)]';
+            if (status === 'online') bgColor = 'bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.5)]';
+            if (status === 'connected') bgColor = 'bg-blue-500 shadow-[0_0_8px_rgba(59,130,246,0.5)]';
+            if (status === 'error') bgColor = 'bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.5)]';
             
             if (dot) dot.className = `w-2 h-2 rounded-full ${bgColor}`;
-            if (connectBtn) {
-                const pinVal = targetInput ? targetInput.value.trim() : '';
-                connectBtn.disabled = status !== 'online' || pinVal.length !== 5;
-            }
+            updateConnectingControlsUI();
         }
 
         window.handleFileSelect = (e) => {
@@ -2270,9 +3453,26 @@
             const peerRecord = meshPeers.get(senderPeerId);
 
             if (typeof data === 'string') {
-                const msg = JSON.parse(data);
+                let msg;
+                try {
+                    msg = JSON.parse(data);
+                } catch (e) {
+                    return;
+                }
 
-                if (msg.type === 'e2ee_handshake') {
+                if (msg.type === 'conn_pending' || msg.type === 'conn_glare') {
+                    return;
+                } else if (msg.type === 'conn_accepted') {
+                    if (peerRecord && msg.deviceName && msg.deviceName !== peerRecord.name) {
+                        peerRecord.name = msg.deviceName;
+                        peerRecord.iconInfo = getIconForDevice(msg.deviceName);
+                        updateActiveViewUI();
+                    }
+                    return;
+                } else if (msg.type === 'conn_declined') {
+                    window.disconnectPeer(senderPeerId, peerRecord?.conn);
+                    return;
+                } else if (msg.type === 'e2ee_handshake') {
                     if (peerRecord) {
                         await handlePeerE2EEHandshake(peerRecord, msg.pubKey);
                     }
@@ -2336,7 +3536,7 @@
                     if (peerRecord) {
                         peerRecord.name = msg.name;
                         peerRecord.iconInfo = getIconForDevice(msg.name);
-                        renderPeerChips();
+                        updateActiveViewUI();
                         showToast(`Device renamed to "${msg.name}"`, 'info');
                     }
                 } else if (msg.type === 'screencast_stopped') {
@@ -3002,44 +4202,50 @@
                 try { offlinePeerConnection.close(); } catch(e){}
             }
 
-            offlinePeerConnection = new RTCPeerConnection({ iceServers: [] });
-            offlineDataChannel = offlinePeerConnection.createDataChannel('webdrop-offline', { ordered: true });
-            bindOfflineDataChannel(offlineDataChannel, 'Device 2 (Joiner)');
+            try {
+                const pc = new RTCPeerConnection({ iceServers: [] });
+                offlinePeerConnection = pc;
+                offlineDataChannel = pc.createDataChannel('webdrop-offline', { ordered: true });
+                bindOfflineDataChannel(pc, offlineDataChannel, 'Device 2 (Joiner)');
 
-            const offer = await offlinePeerConnection.createOffer();
-            await offlinePeerConnection.setLocalDescription(offer);
+                const offer = await pc.createOffer();
+                await pc.setLocalDescription(offer);
 
-            await new Promise(resolve => {
-                if (offlinePeerConnection.iceGatheringState === 'complete') return resolve();
-                const check = () => {
-                    if (offlinePeerConnection.iceGatheringState === 'complete') {
-                        offlinePeerConnection.removeEventListener('icegatheringstatechange', check);
-                        resolve();
+                await new Promise(resolve => {
+                    if (pc.iceGatheringState === 'complete') return resolve();
+                    const check = () => {
+                        if (pc.iceGatheringState === 'complete') {
+                            pc.removeEventListener('icegatheringstatechange', check);
+                            resolve();
+                        }
+                    };
+                    pc.addEventListener('icegatheringstatechange', check);
+                    setTimeout(resolve, 3000);
+                });
+
+                const token = await compressSDP(pc.localDescription.sdp);
+                const tokenEl = document.getElementById('offline-host-token');
+                if (tokenEl) tokenEl.value = token;
+
+                const qrContainer = document.getElementById('offline-host-qrcode');
+                if (qrContainer) {
+                    qrContainer.innerHTML = '';
+                    try {
+                        offlineHostQrInstance = new QRCode(qrContainer, {
+                            text: token,
+                            width: 220,
+                            height: 220,
+                            colorDark: "#09090b",
+                            colorLight: "#ffffff",
+                            correctLevel: QRCode.CorrectLevel.L
+                        });
+                    } catch(e) {
+                        console.warn('QR Code generation error:', e);
+                        qrContainer.innerHTML = '<p class="text-[11px] text-zinc-700 p-4 max-w-[200px]">Token too large for QR on this browser. Use Copy Token below instead.</p>';
                     }
-                };
-                offlinePeerConnection.addEventListener('icegatheringstatechange', check);
-                setTimeout(resolve, 1500);
-            });
-
-            const token = await compressSDP(offlinePeerConnection.localDescription.sdp);
-            const tokenEl = document.getElementById('offline-host-token');
-            if (tokenEl) tokenEl.value = token;
-
-            const qrContainer = document.getElementById('offline-host-qrcode');
-            if (qrContainer) {
-                qrContainer.innerHTML = '';
-                try {
-                    offlineHostQrInstance = new QRCode(qrContainer, {
-                        text: token,
-                        width: 220,
-                        height: 220,
-                        colorDark: "#09090b",
-                        colorLight: "#ffffff",
-                        correctLevel: QRCode.CorrectLevel.L
-                    });
-                } catch(e) {
-                    console.warn('QR Code generation error:', e);
                 }
+            } catch (err) {
+                showToast(`Could not start offline host: ${err.message}`, 'error');
             }
         }
 
@@ -3066,50 +4272,57 @@
                 try { offlinePeerConnection.close(); } catch(e){}
             }
 
-            offlinePeerConnection = new RTCPeerConnection({ iceServers: [] });
-            offlinePeerConnection.ondatachannel = (e) => {
-                offlineDataChannel = e.channel;
-                bindOfflineDataChannel(offlineDataChannel, 'Device 1 (Host)');
-            };
-
-            await offlinePeerConnection.setRemoteDescription({ type: 'offer', sdp: remoteSdp });
-            const answer = await offlinePeerConnection.createAnswer();
-            await offlinePeerConnection.setLocalDescription(answer);
-
-            await new Promise(resolve => {
-                if (offlinePeerConnection.iceGatheringState === 'complete') return resolve();
-                const check = () => {
-                    if (offlinePeerConnection.iceGatheringState === 'complete') {
-                        offlinePeerConnection.removeEventListener('icegatheringstatechange', check);
-                        resolve();
-                    }
+            try {
+                const pc = new RTCPeerConnection({ iceServers: [] });
+                offlinePeerConnection = pc;
+                pc.ondatachannel = (e) => {
+                    offlineDataChannel = e.channel;
+                    bindOfflineDataChannel(pc, offlineDataChannel, 'Device 1 (Host)');
                 };
-                offlinePeerConnection.addEventListener('icegatheringstatechange', check);
-                setTimeout(resolve, 1500);
-            });
 
-            const answerToken = await compressSDP(offlinePeerConnection.localDescription.sdp);
-            const answerCard = document.getElementById('offline-join-answer-card');
-            const answerTokenEl = document.getElementById('offline-join-token');
-            const answerQrContainer = document.getElementById('offline-join-qrcode');
+                await pc.setRemoteDescription({ type: 'offer', sdp: remoteSdp });
+                const answer = await pc.createAnswer();
+                await pc.setLocalDescription(answer);
 
-            if (answerTokenEl) answerTokenEl.value = answerToken;
-            if (answerQrContainer) {
-                answerQrContainer.innerHTML = '';
-                try {
-                    offlineJoinQrInstance = new QRCode(answerQrContainer, {
-                        text: answerToken,
-                        width: 220,
-                        height: 220,
-                        colorDark: "#09090b",
-                        colorLight: "#ffffff",
-                        correctLevel: QRCode.CorrectLevel.L
-                    });
-                } catch(e){}
+                await new Promise(resolve => {
+                    if (pc.iceGatheringState === 'complete') return resolve();
+                    const check = () => {
+                        if (pc.iceGatheringState === 'complete') {
+                            pc.removeEventListener('icegatheringstatechange', check);
+                            resolve();
+                        }
+                    };
+                    pc.addEventListener('icegatheringstatechange', check);
+                    setTimeout(resolve, 3000);
+                });
+
+                const answerToken = await compressSDP(pc.localDescription.sdp);
+                const answerCard = document.getElementById('offline-join-answer-card');
+                const answerTokenEl = document.getElementById('offline-join-token');
+                const answerQrContainer = document.getElementById('offline-join-qrcode');
+
+                if (answerTokenEl) answerTokenEl.value = answerToken;
+                if (answerQrContainer) {
+                    answerQrContainer.innerHTML = '';
+                    try {
+                        offlineJoinQrInstance = new QRCode(answerQrContainer, {
+                            text: answerToken,
+                            width: 220,
+                            height: 220,
+                            colorDark: "#09090b",
+                            colorLight: "#ffffff",
+                            correctLevel: QRCode.CorrectLevel.L
+                        });
+                    } catch(e) {
+                        answerQrContainer.innerHTML = '<p class="text-[11px] text-zinc-700 p-4 max-w-[200px]">Token too large for QR. Use Copy Token below instead.</p>';
+                    }
+                }
+
+                if (answerCard) answerCard.classList.remove('hidden');
+                showToast('Answer QR ready! Have Device 1 scan it.', 'success');
+            } catch (err) {
+                showToast(`Could not apply offer: ${err.message}`, 'error');
             }
-
-            if (answerCard) answerCard.classList.remove('hidden');
-            showToast('Answer QR ready! Have Device 1 scan it.', 'success');
         };
 
         window.applyOfflineAnswer = async (tokenStr) => {
@@ -3144,7 +4357,7 @@
             }
         };
 
-        function bindOfflineDataChannel(channel, peerName) {
+        function bindOfflineDataChannel(pc, channel, peerName) {
             channel.binaryType = 'arraybuffer';
             const offlinePeerId = 'offline_' + Math.floor(1000 + Math.random() * 9000);
 
@@ -3152,15 +4365,24 @@
                 peer: offlinePeerId,
                 open: false,
                 dataChannel: channel,
+                peerConnection: pc,
                 get bufferedAmount() { return channel.bufferedAmount; },
                 send: (d) => {
                     if (channel.readyState === 'open') channel.send(d);
                 },
                 close: () => {
+                    mockConn.open = false;
                     try { channel.close(); } catch(e){}
+                    try { pc.close(); } catch(e){}
                 },
                 metadata: { deviceName: peerName }
             };
+
+            pc.addEventListener('iceconnectionstatechange', () => {
+                if (pc.iceConnectionState === 'failed') {
+                    showToast('Offline local WebRTC link failed. Ensure both devices share a local network or hotspot.', 'error');
+                }
+            });
 
             channel.onopen = () => {
                 mockConn.open = true;
@@ -3169,14 +4391,14 @@
                     conn: mockConn,
                     name: peerName,
                     iconInfo: { icon: 'ph-airplane-tilt', color: 'text-purple-400' },
-                    e2ee: { ready: false, key: null, numbers: '----', emojis: '----', verified: false },
-                    parallelChannels: [ mockConn ]
+                    e2ee: { ready: false, key: null, numbers: '----', emojis: '----', verified: false }
                 };
 
                 meshPeers.set(offlinePeerId, peerRecord);
                 setupPeerE2EE(peerRecord);
                 window.closeOfflineModal();
                 updateActiveViewUI();
+                checkPendingSharedItemsForMesh();
                 showToast(`Connected to ${peerName} (Airplane Mode)!`, 'success');
             };
 
@@ -3186,7 +4408,7 @@
 
             channel.onclose = () => {
                 mockConn.open = false;
-                window.disconnectPeer(offlinePeerId);
+                window.disconnectPeer(offlinePeerId, mockConn);
             };
 
             channel.onerror = (err) => {
