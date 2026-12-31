@@ -2270,10 +2270,8 @@
 
             const currentPeer = new Peer(String(pin), {
                 debug: 1,
-                pingInterval: 5000,
                 config: {
-                    iceServers: activeIceServers,
-                    iceCandidatePoolSize: 4
+                    iceServers: activeIceServers
                 }
             });
             peer = currentPeer;
