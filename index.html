@@ -1020,6 +1020,7 @@
         let lastRadarSignature = '';
         const radarPeersCache = new Map(); // peerId -> { peerId, deviceId, deviceName, timestamp, localSeenAt }
         const peerSeenRemoteTs = new Map(); // docId -> last observed remote timestamp (clock-skew proof)
+        const stalePeerBlacklist = new Map(); // docId -> dead remote timestamp (evicted on peer-unavailable)
         let appInitialized = false;
 
         const firebaseConfig = {
@@ -1709,7 +1710,7 @@
             const byDeviceId = new Map();
 
             for (const [docId, entry] of radarPeersCache.entries()) {
-                if (now - entry.localSeenAt > 18000) {
+                if (now - entry.localSeenAt > 14000) {
                     radarPeersCache.delete(docId);
                     continue;
                 }
@@ -1823,16 +1824,36 @@
                         const timestampAdvanced = prevRemoteTs !== undefined && remoteTs !== prevRemoteTs;
                         peerSeenRemoteTs.set(docId, remoteTs);
 
-                        // Clock-skew proof: live if heartbeat advanced since we opened the page OR within 25s of local clock
-                        const withinClockWindow = Math.abs(now - remoteTs) < 25000;
-                        if (timestampAdvanced || withinClockWindow) {
-                            radarPeersCache.set(docId, {
-                                peerId: String(data.peerId),
-                                deviceId: data.deviceId || String(data.peerId),
-                                deviceName: data.deviceName || 'Nearby Device',
-                                timestamp: remoteTs,
-                                localSeenAt: now
-                            });
+                        // Ignore peers previously confirmed dead via peer-unavailable unless they actually heartbeat again
+                        if (stalePeerBlacklist.has(docId)) {
+                            if (remoteTs === stalePeerBlacklist.get(docId)) return;
+                            stalePeerBlacklist.delete(docId);
+                        }
+
+                        const existingEntry = radarPeersCache.get(docId);
+                        if (existingEntry) {
+                            // Only extend liveness when the remote peer actually wrote a fresh heartbeat
+                            if (timestampAdvanced) {
+                                existingEntry.timestamp = remoteTs;
+                                existingEntry.localSeenAt = now;
+                            }
+                            if (data.deviceName) existingEntry.deviceName = data.deviceName;
+                            if (data.deviceId) existingEntry.deviceId = data.deviceId;
+                        } else {
+                            // Clock-skew proof: live if heartbeat advanced since we opened the page OR within 15s of local clock
+                            const withinClockWindow = Math.abs(now - remoteTs) < 15000;
+                            if (timestampAdvanced || withinClockWindow) {
+                                const initialSeenAt = (!timestampAdvanced && remoteTs > 0 && remoteTs <= now && (now - remoteTs) < 15000)
+                                    ? remoteTs
+                                    : now;
+                                radarPeersCache.set(docId, {
+                                    peerId: String(data.peerId),
+                                    deviceId: data.deviceId || String(data.peerId),
+                                    deviceName: data.deviceName || 'Nearby Device',
+                                    timestamp: remoteTs,
+                                    localSeenAt: initialSeenAt
+                                });
+                            }
                         }
                     });
 
@@ -1841,6 +1862,7 @@
                         if (!activeDocIds.has(docId)) {
                             radarPeersCache.delete(docId);
                             peerSeenRemoteTs.delete(docId);
+                            stalePeerBlacklist.delete(docId);
                         }
                     }
 
@@ -2350,12 +2372,17 @@
                 if (err.type === 'peer-unavailable') {
                     // Extract unavailable peer PIN from error message if possible
                     const m = (err.message || '').match(/peer\s+(\d{5})/i);
-                    const failedPin = m ? m[1] : null;
-                    if (failedPin && outgoingConns.has(failedPin)) {
-                        cleanupOutgoingConnection(failedPin, true);
-                    } else if (outgoingConns.size === 1) {
-                        const onlyPin = Array.from(outgoingConns.keys())[0];
-                        cleanupOutgoingConnection(onlyPin, true);
+                    const failedPin = m ? m[1] : (outgoingConns.size === 1 ? Array.from(outgoingConns.keys())[0] : null);
+                    if (failedPin) {
+                        if (outgoingConns.has(failedPin)) {
+                            cleanupOutgoingConnection(failedPin, true);
+                        }
+                        // Immediately evict dead ghost peer from Radar so the user can't tap it repeatedly
+                        if (radarPeersCache.has(failedPin)) {
+                            stalePeerBlacklist.set(failedPin, peerSeenRemoteTs.get(failedPin) ?? -1);
+                            radarPeersCache.delete(failedPin);
+                            refreshRadarFromCache();
+                        }
                     }
                     showToast('Device not found. Make sure WebDrop is open on both devices and verify the 5-digit PIN.', 'warn');
                     if (meshPeers.size === 0 && outgoingConns.size === 0) {
