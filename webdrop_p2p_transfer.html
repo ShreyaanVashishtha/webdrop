@@ -356,13 +356,21 @@
             appId: "1:847573409539:web:1d2e76ca059916399ed336"
         };
 
+        function escapeHtml(str) {
+            return String(str ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        }
+
         function getOrCreateDeviceId() {
-            let id = localStorage.getItem('webdrop_device_id');
-            if (!id) {
-                id = Math.random().toString(36).substring(2, 15);
-                localStorage.setItem('webdrop_device_id', id);
+            try {
+                let id = localStorage.getItem('webdrop_device_id');
+                if (!id) {
+                    id = Math.random().toString(36).substring(2, 15);
+                    localStorage.setItem('webdrop_device_id', id);
+                }
+                return id;
+            } catch (e) {
+                return Math.random().toString(36).substring(2, 15);
             }
-            return id;
         }
 
         function getDeviceName() {
@@ -479,7 +487,7 @@
                     <div class="bg-white/5 p-2 rounded-xl mb-1.5 group-hover:bg-white/10 transition-colors border border-white/5 group-hover:border-white/20 group-hover:shadow-[0_0_15px_rgba(255,255,255,0.2)]">
                         <i class="ph-fill ${deviceStyles.icon} text-2xl ${deviceStyles.color} drop-shadow-[0_0_8px_currentColor]"></i>
                     </div>
-                    <span class="text-[10px] text-white font-bold w-16 truncate text-center leading-tight">${peerData.deviceName}</span>
+                    <span class="text-[10px] text-white font-bold w-16 truncate text-center leading-tight">${escapeHtml(peerData.deviceName || 'Nearby Device')}</span>
                 `;
                 wrapper.appendChild(btn);
                 container.appendChild(wrapper);
@@ -757,11 +765,11 @@
                 <div class="flex items-center gap-4 overflow-hidden">
                     <div class="bg-black/30 p-2.5 rounded-lg shrink-0"><i class="ph-fill ph-file text-2xl text-blue-400"></i></div>
                     <div class="truncate">
-                        <p class="text-white font-medium text-sm truncate mb-0.5">${filename}</p>
+                        <p class="text-white font-medium text-sm truncate mb-0.5">${escapeHtml(filename)}</p>
                         <p class="text-zinc-500 text-xs">${(size / (1024*1024)).toFixed(2)} MB</p>
                     </div>
                 </div>
-                <a href="${url}" download="${filename}" class="shrink-0 p-2 bg-blue-500/10 text-blue-400 hover:bg-blue-500 hover:text-white rounded-lg transition-colors ml-2"><i class="ph-bold ph-download-simple text-lg"></i></a>
+                <a href="${url}" download="${escapeHtml(filename)}" class="shrink-0 p-2 bg-blue-500/10 text-blue-400 hover:bg-blue-500 hover:text-white rounded-lg transition-colors ml-2"><i class="ph-bold ph-download-simple text-lg"></i></a>
             `;
             list.insertBefore(item, list.firstChild);
             count.innerText = parseInt(count.innerText) + 1;

@@ -13,7 +13,7 @@ function isAllowedOrigin(request) {
         if (originUrl.host === reqHost) return true;
         if (originUrl.hostname === 'air.sv7.dev' || originUrl.hostname === 'sv7.dev' || originUrl.hostname.endsWith('.sv7.dev')) return true;
         if (originUrl.hostname === 'localhost' || originUrl.hostname === '127.0.0.1') return true;
-        if (originUrl.hostname.endsWith('.vercel.app')) return true;
+        if (/^webdrop(?:-[a-z0-9-]+)?\.vercel\.app$/i.test(originUrl.hostname)) return true;
         return false;
     } catch {
         return false;
@@ -47,9 +47,12 @@ async function fetchCloudflareTurn() {
 }
 
 async function fetchMeteredTurn() {
-    let apiUrl = process.env.METERED_TURN_API_URL || '';
+    let apiUrl = (process.env.METERED_TURN_API_URL || '').trim();
     if (!apiUrl && process.env.METERED_APP_NAME && process.env.METERED_API_KEY) {
         const appName = process.env.METERED_APP_NAME.replace(/^https?:\/\//, '').replace(/\.metered\.live.*$/, '').trim();
+        if (!/^[a-zA-Z0-9-]+$/.test(appName)) {
+            throw new Error('Invalid METERED_APP_NAME format');
+        }
         apiUrl = `https://${appName}.metered.live/api/v1/turn/credentials?apiKey=${encodeURIComponent(process.env.METERED_API_KEY)}`;
     }
     if (!apiUrl) return null;
@@ -120,17 +123,26 @@ export async function GET(request) {
         providers.push(staticTurn.provider);
     }
 
-    // Deduplicate identical STUN entries while keeping TURN entries intact
+    // Sanitize & deduplicate identical STUN entries while keeping TURN entries intact
     const seenStun = new Set();
-    const iceServers = combined.filter((entry) => {
-        if (!entry || !entry.urls) return false;
+    const iceServers = [];
+    for (const entry of combined) {
+        if (!entry || !entry.urls) continue;
+        const cleanUrls = Array.isArray(entry.urls)
+            ? entry.urls.map(u => String(u || '').trim()).filter(Boolean)
+            : String(entry.urls).trim();
+        if (!cleanUrls || (Array.isArray(cleanUrls) && cleanUrls.length === 0)) continue;
+
         if (!entry.username && !entry.credential) {
-            const key = Array.isArray(entry.urls) ? entry.urls.join(',') : String(entry.urls);
-            if (seenStun.has(key)) return false;
+            const key = Array.isArray(cleanUrls) ? cleanUrls.join(',') : cleanUrls;
+            if (seenStun.has(key)) continue;
             seenStun.add(key);
         }
-        return true;
-    });
+        const normalized = { urls: cleanUrls };
+        if (entry.username) normalized.username = String(entry.username);
+        if (entry.credential) normalized.credential = String(entry.credential);
+        iceServers.push(normalized);
+    }
 
     return Response.json(
         {
@@ -141,7 +153,8 @@ export async function GET(request) {
         {
             status: 200,
             headers: {
-                'Cache-Control': 'private, no-store, max-age=0'
+                'Cache-Control': 'private, no-store, max-age=0',
+                'Vary': 'Origin'
             }
         }
     );

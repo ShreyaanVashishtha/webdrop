@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>WebDrop - Fast P2P Transfer</title>
     
     <!-- PWA & Web Share Target Integration -->
@@ -10,6 +10,10 @@
     <link rel="icon" type="image/svg+xml" href="icon.svg">
     <link rel="apple-touch-icon" href="icon.svg">
     <meta name="theme-color" content="#050505">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="WebDrop">
     
     <!-- External Libraries -->
     <script src="https://cdn.tailwindcss.com"></script>
@@ -134,11 +138,11 @@
             to { transform: rotate(360deg); }
         }
 
-        /* Floating Device Avatar Effect */
-        .device-avatar-wrapper {
-            animation: pop-in 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards, hover-float 4s ease-in-out infinite;
+        /* Floating Device Avatar Effect (animation on inner card so wrapper positioning transform is never overwritten) */
+        .device-avatar-card {
+            animation: pop-in 0.45s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards, hover-float 4s ease-in-out infinite;
         }
-        .device-avatar-wrapper:nth-child(even) { animation-delay: 0s, -2s; } /* Offset hover */
+        .device-avatar-wrapper:nth-child(even) .device-avatar-card { animation-delay: 0s, -2s; } /* Offset hover */
 
         @keyframes pop-in {
             from { opacity: 0; transform: scale(0.5); }
@@ -146,7 +150,7 @@
         }
         @keyframes hover-float {
             0%, 100% { margin-top: 0; }
-            50% { margin-top: -8px; }
+            50% { margin-top: -6px; }
         }
 
         /* -----------------------------------------
@@ -300,7 +304,9 @@
                 <i class="ph-fill ph-shield-check text-2xl sm:text-3xl text-white"></i>
             </div>
             <h3 class="text-lg font-bold mb-1">Zero-Knowledge E2EE</h3>
-            <p class="text-xs text-zinc-400 mb-4 sm:mb-5">Hardware-accelerated AES-256-GCM encryption with ephemeral ECDH P-256 key exchange. No data can be inspected by intermediaries.</p>
+            <p class="text-xs text-zinc-400 mb-3 sm:mb-4">Hardware-accelerated AES-256-GCM encryption with ephemeral ECDH P-256 key exchange. No data can be inspected by intermediaries.</p>
+            <p id="e2ee-peer-label" class="text-[11px] font-semibold text-emerald-400 mb-2 hidden"></p>
+            <div id="e2ee-peer-list" class="hidden flex-wrap items-center justify-center gap-1.5 mb-3"></div>
             
             <div class="bg-black/40 border border-white/5 rounded-2xl p-3.5 sm:p-4 mb-3">
                 <p class="text-[10px] text-zinc-500 uppercase tracking-wider mb-1.5 font-semibold">Safety Emoji Fingerprint</p>
@@ -948,7 +954,9 @@
         import { initializeApp, getApps, getApp } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-app.js";
         import { getFirestore, doc, setDoc, deleteDoc, onSnapshot, collection, query, where } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js";
 
-        const CHUNK_SIZE = 256 * 1024; // 256 KB per chunk (matching webdrop_p2p_transfer)
+        const CHUNK_SIZE = 256 * 1024; // 256 KB per chunk over PeerJS DataChannel
+        const OFFLINE_MAX_CHUNK_SIZE = 64 * 1024; // Safe raw RTCDataChannel ceiling across Chrome/Safari/Firefox
+        const OPFS_STREAM_THRESHOLD = 50 * 1024 * 1024; // Stream >= 50 MB files directly to OPFS when supported
         const DEFAULT_STUN_SERVERS = [
             { urls: 'stun:stun.l.google.com:19302' },
             { urls: 'stun:stun1.l.google.com:19302' },
@@ -957,6 +965,7 @@
         
         let peer = null;
         let peerReady = false;
+        let peerInitNonce = 0;
         let peerReconnectTimer = null;
         let peerReconnectAttempts = 0;
         let appStatusState = 'connecting';
@@ -965,16 +974,22 @@
         const outgoingConns = new Map(); // targetPin -> { conn, timer, legacyTimer, iceCheckTimer, fromAddModal, remoteName }
         const glareAutoAccept = new Map(); // peerId -> expiresAt timestamp
         let pendingInvitePin = null;
-        let pendingAutoConnectPin = null;
+        let pendingAutoConnect = null; // { pin, fromAddModal }
         let myPin = '';
         let myDeviceId = '';
         let wakeLock = null;
         let fileQueue = [];
         let isTransferring = false;
-        let transferState = { role: null, file: null, offset: 0, reader: null, receivedBuffers: [], receivedBytes: 0, meta: null, senderPeerId: null, targets: [], targetAcks: new Set(), isSendingChunk: false, isAssembling: false };
+        let transferOverlayHideTimer = null;
+        let transferBusyRetryTimer = null;
+        let transferBusyRetries = 0;
+        const createdObjectUrls = new Set();
+        const createdOpfsFiles = new Set();
+        let transferState = { role: null, file: null, offset: 0, reader: null, receivedBuffers: [], receivedBytes: 0, meta: null, senderPeerId: null, targets: [], targetAcks: new Set(), isSendingChunk: false, isAssembling: false, opfsWriter: null, opfsFileName: null, opfsHandle: null, writeChain: null };
         let metrics = { totalBytes: 0, lastSampleTime: 0, lastSampleBytes: 0, speed: 0 };
         let receivedItemsCount = 0;
         let opfsAvailable = false;
+        let e2eeUnsupported = !(window.crypto && window.crypto.subtle);
         let activeIceServers = [...DEFAULT_STUN_SERVERS];
         let customTurnConfigured = false;
         let serverTurnConfigured = false;
@@ -1051,8 +1066,9 @@
         }
 
         async function checkSharedTargetItems() {
+            let dbInstance = null;
             try {
-                const dbInstance = await openShareDB();
+                dbInstance = await openShareDB();
                 const items = await new Promise((resolve, reject) => {
                     const tx = dbInstance.transaction('shared_items', 'readonly');
                     const store = tx.objectStore('shared_items');
@@ -1062,43 +1078,52 @@
                 });
 
                 if (items && items.length > 0) {
-                    const clearTx = dbInstance.transaction('shared_items', 'readwrite');
-                    clearTx.objectStore('shared_items').clear();
+                    await new Promise((resolve) => {
+                        const clearTx = dbInstance.transaction('shared_items', 'readwrite');
+                        clearTx.objectStore('shared_items').clear();
+                        clearTx.oncomplete = resolve;
+                        clearTx.onerror = resolve;
+                    });
 
                     for (const item of items) {
                         if (item.files && item.files.length > 0) {
-                            handleIncomingSharedFiles(item.files);
+                            handleIncomingSharedFiles(item.files, 'Share Sheet');
                         }
-                        if (item.text || item.url) {
-                            const str = [item.text, item.url].filter(Boolean).join('\n');
-                            handleIncomingSharedText(str);
+                        if (item.title || item.text || item.url) {
+                            const parts = [item.title, item.text, item.url].filter(Boolean);
+                            const uniqueParts = parts.filter((p, idx) => parts.indexOf(p) === idx);
+                            if (uniqueParts.length > 0) handleIncomingSharedText(uniqueParts.join('\n'));
                         }
                     }
                 }
             } catch (err) {
                 // Ignore if not present
+            } finally {
+                if (dbInstance) {
+                    try { dbInstance.close(); } catch(e){}
+                }
             }
 
             const urlParams = new URLSearchParams(window.location.search);
-            if (urlParams.has('text')) {
-                handleIncomingSharedText(urlParams.get('text'));
-            } else if (urlParams.has('url')) {
-                handleIncomingSharedText(urlParams.get('url'));
+            const urlTextParts = [urlParams.get('title'), urlParams.get('text'), urlParams.get('url')].filter(Boolean);
+            const uniqueUrlParts = urlTextParts.filter((p, idx) => urlTextParts.indexOf(p) === idx);
+            if (uniqueUrlParts.length > 0) {
+                handleIncomingSharedText(uniqueUrlParts.join('\n'));
             }
 
-            if (window.location.search.includes('shared=true') || urlParams.has('text') || urlParams.has('url')) {
+            if (window.location.search.includes('shared=true') || urlParams.has('text') || urlParams.has('url') || urlParams.has('title')) {
                 window.history.replaceState({}, document.title, window.location.pathname);
             }
         }
 
-        function handleIncomingSharedFiles(files) {
+        function handleIncomingSharedFiles(files, source = 'Share Sheet') {
             if (meshPeers.size > 0) {
                 enqueueFiles(files);
-                showToast(`Queued ${files.length} file(s) from system share sheet!`, 'success');
+                showToast(`Queued ${files.length} file(s) from ${source}!`, 'success');
             } else {
                 pendingSharedFiles.push(...files);
                 updatePendingShareBanner();
-                showToast(`Received ${files.length} file(s) from Share Sheet. Connect to beam!`, 'info');
+                showToast(`Queued ${files.length} file(s) from ${source}. Connect to beam!`, 'info');
             }
         }
 
@@ -1165,6 +1190,10 @@
         // ZERO-KNOWLEDGE E2EE (AES-256-GCM + ECDH)
         // =========================================
         async function getOrCreateEcdhKeyPair() {
+            if (!window.crypto || !window.crypto.subtle) {
+                e2eeUnsupported = true;
+                throw new Error('Web Crypto API requires HTTPS or localhost');
+            }
             if (myEcdhKeyPair) return myEcdhKeyPair;
             if (!myEcdhKeyPairPromise) {
                 myEcdhKeyPairPromise = window.crypto.subtle.generateKey(
@@ -1183,6 +1212,11 @@
         }
 
         async function setupPeerE2EE(peerRecord) {
+            if (!window.crypto || !window.crypto.subtle) {
+                e2eeUnsupported = true;
+                updateE2eeUI();
+                return;
+            }
             try {
                 if (peerRecord.e2eeSent) return;
                 peerRecord.e2eeSent = true;
@@ -1196,10 +1230,36 @@
                 }
             } catch (err) {
                 console.error('Failed to initiate E2EE handshake:', err);
+                updateE2eeUI();
             }
         }
 
+        async function decryptAndDisplayE2eeText(peerRecord, msg) {
+            let plainText = '';
+            if (peerRecord?.e2ee?.ready && peerRecord.e2ee.key) {
+                try {
+                    const decrypted = await window.crypto.subtle.decrypt(
+                        { name: "AES-GCM", iv: new Uint8Array(msg.iv) },
+                        peerRecord.e2ee.key,
+                        new Uint8Array(msg.cipher)
+                    );
+                    plainText = new TextDecoder().decode(decrypted);
+                } catch(e) {
+                    plainText = '[Encrypted text decryption failed]';
+                }
+            } else {
+                plainText = '[Encrypted text unavailable: E2EE handshake incomplete]';
+            }
+            addTextToHistory(plainText, 'received', msg.senderName || peerRecord?.name);
+            showToast(`Received encrypted text snippet from ${msg.senderName || peerRecord?.name || 'peer'}!`, 'info');
+        }
+
         async function handlePeerE2EEHandshake(peerRecord, pubKeyArray) {
+            if (!window.crypto || !window.crypto.subtle) {
+                e2eeUnsupported = true;
+                updateE2eeUI();
+                return;
+            }
             try {
                 const keyPair = await getOrCreateEcdhKeyPair();
                 const remotePublicKey = await window.crypto.subtle.importKey(
@@ -1261,6 +1321,15 @@
                         }));
                     }
                 }
+
+                // Flush any encrypted text messages that arrived while key derivation was in flight
+                if (peerRecord.e2eePendingQueue && peerRecord.e2eePendingQueue.length > 0) {
+                    const queued = peerRecord.e2eePendingQueue.splice(0);
+                    for (const item of queued) {
+                        if (item.timer) clearTimeout(item.timer);
+                        await decryptAndDisplayE2eeText(peerRecord, item.msg);
+                    }
+                }
             } catch (err) {
                 console.error('Failed to complete E2EE handshake:', err);
             }
@@ -1270,6 +1339,10 @@
             const badgeText = document.getElementById('e2ee-badge-text');
             if (!badgeText) return;
 
+            if (e2eeUnsupported) {
+                badgeText.innerText = 'DTLS Encrypted';
+                return;
+            }
             const allReady = meshPeers.size > 0 && Array.from(meshPeers.values()).every(p => p.e2ee?.ready);
             if (allReady) {
                 badgeText.innerText = 'E2EE Verified';
@@ -1280,19 +1353,60 @@
             }
         }
 
-        window.openE2eeModal = () => {
-            const targetPeers = getTargetPeers();
-            const p = targetPeers[0] || Array.from(meshPeers.values())[0];
+        function renderE2eeModalPeer(peerId) {
+            const allPeers = Array.from(meshPeers.values());
+            const p = (peerId && meshPeers.get(peerId)) || getTargetPeers()[0] || allPeers[0];
             const emojiEl = document.getElementById('e2ee-emoji-fingerprint');
             const numEl = document.getElementById('e2ee-numbers-fingerprint');
+            const labelEl = document.getElementById('e2ee-peer-label');
+            const listEl = document.getElementById('e2ee-peer-list');
 
-            if (p?.e2ee?.ready) {
+            if (labelEl) {
+                if (p) {
+                    labelEl.innerText = `Peer: ${p.name} (#${p.id})`;
+                    labelEl.classList.remove('hidden');
+                } else {
+                    labelEl.classList.add('hidden');
+                }
+            }
+
+            if (listEl) {
+                listEl.innerHTML = '';
+                if (allPeers.length > 1) {
+                    listEl.classList.remove('hidden');
+                    listEl.classList.add('flex');
+                    allPeers.forEach((peerItem) => {
+                        const btn = document.createElement('button');
+                        const active = p && peerItem.id === p.id;
+                        btn.className = `px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer ${
+                            active
+                                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                                : 'bg-white/5 text-zinc-400 hover:text-white border border-white/10'
+                        }`;
+                        btn.textContent = peerItem.name;
+                        btn.onclick = () => renderE2eeModalPeer(peerItem.id);
+                        listEl.appendChild(btn);
+                    });
+                } else {
+                    listEl.classList.add('hidden');
+                    listEl.classList.remove('flex');
+                }
+            }
+
+            if (e2eeUnsupported) {
+                if (emojiEl) emojiEl.innerText = '🔒 🌐';
+                if (numEl) numEl.innerText = 'WebRTC DTLS Wire Encryption (HTTPS required for AES-GCM)';
+            } else if (p?.e2ee?.ready) {
                 if (emojiEl) emojiEl.innerText = p.e2ee.emojis;
                 if (numEl) numEl.innerText = p.e2ee.numbers;
             } else {
                 if (emojiEl) emojiEl.innerText = '🛡️ ⚡ 💎 🚀';
                 if (numEl) numEl.innerText = 'Initializing Handshake...';
             }
+        }
+
+        window.openE2eeModal = (peerId = null) => {
+            renderE2eeModalPeer(peerId);
 
             const overlay = document.getElementById('e2ee-modal-overlay');
             const card = document.getElementById('e2ee-modal-card');
@@ -1306,9 +1420,12 @@
         window.closeE2eeModal = () => {
             const overlay = document.getElementById('e2ee-modal-overlay');
             const card = document.getElementById('e2ee-modal-card');
+            if (!overlay || !card) return;
             overlay.classList.add('opacity-0');
             card.classList.add('scale-95');
-            setTimeout(() => { overlay.classList.add('hidden'); }, 300);
+            setTimeout(() => {
+                if (overlay.classList.contains('opacity-0')) overlay.classList.add('hidden');
+            }, 300);
         };
 
         // =========================================
@@ -1442,6 +1559,14 @@
             if (expectedConn && p.conn !== expectedConn) return;
 
             meshPeers.delete(peerId);
+            if (p._iceDisconnectTimer) {
+                clearTimeout(p._iceDisconnectTimer);
+                p._iceDisconnectTimer = null;
+            }
+            if (p.e2eePendingQueue) {
+                p.e2eePendingQueue.forEach(item => { if (item.timer) clearTimeout(item.timer); });
+                p.e2eePendingQueue = [];
+            }
             if (p.conn) {
                 try { p.conn.close(); } catch(e){}
             }
@@ -1451,18 +1576,25 @@
                 try { screenCastCalls.get(peerId).close(); } catch(e){}
                 screenCastCalls.delete(peerId);
             }
+            if (activeIncomingCall && activeIncomingCall.peer === peerId) {
+                try { activeIncomingCall.close(); } catch(e){}
+                activeIncomingCall = null;
+                const overlayMsg = document.getElementById('screencast-overlay-message');
+                if (overlayMsg) overlayMsg.classList.remove('hidden');
+            }
             if (selectedTarget === peerId) selectedTarget = 'all';
 
             // Safety if peer disconnects during active transfer
             if (isTransferring && transferState) {
                 if (transferState.role === 'sender' && transferState.targets) {
                     transferState.targets = transferState.targets.filter(t => t.id !== peerId);
+                    transferState.targetAcks.delete(peerId);
                     const openTargets = transferState.targets.filter(t => t.conn && t.conn.open);
                     if (openTargets.length === 0) {
                         handleTransferCancelled('All target connections closed.');
                     } else if (!transferState.isSendingChunk) {
                         const allAcked = openTargets.every(t => transferState.targetAcks.has(t.id));
-                        if (allAcked || transferState.targetAcks.size >= openTargets.length) {
+                        if (allAcked) {
                             transferState.targetAcks.clear();
                             sendNextChunk();
                         }
@@ -1476,16 +1608,19 @@
         };
 
         window.disconnectAll = () => {
-            stopScreenCast();
+            stopScreenCast(true);
             window.closeScreencastModal();
             window.cancelOutgoingConnections(true);
-            meshPeers.forEach(p => { if (p.conn) { try { p.conn.close(); } catch(e){} } });
+            meshPeers.forEach(p => {
+                if (p._iceDisconnectTimer) clearTimeout(p._iceDisconnectTimer);
+                if (p.e2eePendingQueue) p.e2eePendingQueue.forEach(item => { if (item.timer) clearTimeout(item.timer); });
+                if (p.conn) { try { p.conn.close(); } catch(e){} }
+            });
             meshPeers.clear();
             selectedTarget = 'all';
-            isTransferring = false;
             fileQueue = [];
-            releaseWakeLock();
-            document.getElementById('transfer-overlay').classList.add('hidden');
+            if (transferBusyRetryTimer) { clearTimeout(transferBusyRetryTimer); transferBusyRetryTimer = null; }
+            resetTransferState(true);
             updateActiveViewUI();
             showToast('Left the mesh room', 'info');
         };
@@ -1526,9 +1661,12 @@
         window.closeAddPeerModal = () => {
             const overlay = document.getElementById('add-peer-modal-overlay');
             const card = document.getElementById('add-peer-modal-card');
+            if (!overlay || !card) return;
             overlay.classList.add('opacity-0');
             card.classList.add('scale-95');
-            setTimeout(() => { overlay.classList.add('hidden'); }, 300);
+            setTimeout(() => {
+                if (overlay.classList.contains('opacity-0')) overlay.classList.add('hidden');
+            }, 300);
         };
 
         window.handleAddPeerPinInput = (e) => {
@@ -1548,20 +1686,44 @@
             connectToPeer(targetPin, { fromAddModal: true });
         };
 
+        function safeStorageGet(key) {
+            try { return localStorage.getItem(key); } catch(e) { return null; }
+        }
+        function safeStorageSet(key, val) {
+            try { localStorage.setItem(key, val); } catch(e) {}
+        }
+        function safeStorageRemove(key) {
+            try { localStorage.removeItem(key); } catch(e) {}
+        }
+        function safeSessionGet(key) {
+            try { return sessionStorage.getItem(key); } catch(e) { return null; }
+        }
+        function safeSessionSet(key, val) {
+            try { sessionStorage.setItem(key, val); } catch(e) {}
+        }
+
+        function sanitizeDeviceName(raw) {
+            return String(raw || '')
+                .replace(/[\u0000-\u001F\u007F]/g, '')
+                .replace(/\s+/g, ' ')
+                .trim()
+                .slice(0, 24);
+        }
+
         function getOrCreateDeviceId() {
-            let id = localStorage.getItem('webdrop_device_id');
+            let id = safeStorageGet('webdrop_device_id');
             if (!id) {
                 id = Math.random().toString(36).substring(2, 15);
-                localStorage.setItem('webdrop_device_id', id);
+                safeStorageSet('webdrop_device_id', id);
             }
             return id;
         }
 
         function getSavedDeviceName() {
-            let name = localStorage.getItem('webdrop_device_name');
+            let name = sanitizeDeviceName(safeStorageGet('webdrop_device_name'));
             if (!name) {
                 name = getDeviceName();
-                localStorage.setItem('webdrop_device_name', name);
+                safeStorageSet('webdrop_device_name', name);
             }
             return name;
         }
@@ -1574,39 +1736,27 @@
                     if (typeof testHandle.createWritable === 'function') {
                         const writable = await testHandle.createWritable();
                         await writable.close();
-                        await testHandle.remove();
+                        await root.removeEntry('__opfs_probe__');
                         opfsAvailable = true;
+
+                        // Clean up orphaned temporary receive files (>2h old) left over from prior tab crashes
+                        // without disturbing active or recent downloads in sibling tabs
+                        if (typeof root.keys === 'function') {
+                            try {
+                                const now = Date.now();
+                                for await (const entryName of root.keys()) {
+                                    const m = entryName.match(/^webdrop_rx_(\d+)_/);
+                                    if (m && (now - Number(m[1])) > 2 * 60 * 60 * 1000) {
+                                        root.removeEntry(entryName).catch(() => {});
+                                    }
+                                }
+                            } catch(e){}
+                        }
                     }
                 } catch(e) {
                     opfsAvailable = false;
                 }
             }
-        }
-
-        // =========================================
-        // FAULT-TOLERANT TRANSFER RESUME ENGINE
-        // =========================================
-        function getCheckpoint(fileId) {
-            try {
-                const map = JSON.parse(localStorage.getItem('webdrop_checkpoints') || '{}');
-                return map[fileId] || null;
-            } catch(e) { return null; }
-        }
-
-        function saveCheckpoint(fileId, data) {
-            try {
-                const map = JSON.parse(localStorage.getItem('webdrop_checkpoints') || '{}');
-                map[fileId] = { ...data, updatedAt: Date.now() };
-                localStorage.setItem('webdrop_checkpoints', JSON.stringify(map));
-            } catch(e) {}
-        }
-
-        function clearCheckpoint(fileId) {
-            try {
-                const map = JSON.parse(localStorage.getItem('webdrop_checkpoints') || '{}');
-                delete map[fileId];
-                localStorage.setItem('webdrop_checkpoints', JSON.stringify(map));
-            } catch(e) {}
         }
 
         function getDeviceName() {
@@ -1734,7 +1884,7 @@
             }
 
             currentPresenceRef = doc(db, 'radar_devices', String(newPin));
-            try { localStorage.setItem('webdrop_last_pin', String(newPin)); } catch(e){}
+            safeSessionSet('webdrop_tab_pin', String(newPin));
 
             if (radarInterval) {
                 clearInterval(radarInterval);
@@ -1774,9 +1924,9 @@
             try {
                 getOrInitFirestore();
 
-                // Clean up stale presence record from our previous tab/reload if any
+                // Clean up stale presence record from THIS tab's previous reload (using sessionStorage so sibling tabs are untouched)
                 try {
-                    const prevPin = localStorage.getItem('webdrop_last_pin');
+                    const prevPin = safeSessionGet('webdrop_tab_pin');
                     if (prevPin && prevPin !== String(pin)) {
                         deleteDoc(doc(db, 'radar_devices', prevPin)).catch(() => {});
                     }
@@ -1929,7 +2079,7 @@
                 wrapper.style.transform = `translate(calc(-50% + ${x}px), calc(-50% + ${y}px))`;
 
                 const btn = document.createElement('button');
-                btn.className = 'bg-black/70 backdrop-blur-md border border-white/15 rounded-2xl px-3 py-2 flex flex-col items-center justify-center transition-all hover:scale-110 hover:bg-white/10 hover:border-blue-400/50 group shadow-lg cursor-pointer';
+                btn.className = 'device-avatar-card bg-black/70 backdrop-blur-md border border-white/15 rounded-2xl px-3 py-2 flex flex-col items-center justify-center transition-all hover:scale-110 hover:bg-white/10 hover:border-blue-400/50 group shadow-lg cursor-pointer';
                 btn.onclick = () => {
                     const input = document.getElementById('target-id-input');
                     if (input) input.value = peerData.peerId;
@@ -1955,7 +2105,7 @@
         // =========================================
         function getSavedTurnConfig() {
             try {
-                return JSON.parse(localStorage.getItem('webdrop_turn_config') || 'null');
+                return JSON.parse(safeStorageGet('webdrop_turn_config') || 'null');
             } catch(e) {
                 return null;
             }
@@ -2093,7 +2243,9 @@
             if (!overlay || !card) return;
             overlay.classList.add('opacity-0');
             card.classList.add('scale-95');
-            setTimeout(() => { overlay.classList.add('hidden'); }, 300);
+            setTimeout(() => {
+                if (overlay.classList.contains('opacity-0')) overlay.classList.add('hidden');
+            }, 300);
         };
 
         window.saveNetworkSettings = async () => {
@@ -2103,9 +2255,9 @@
             const credential = (document.getElementById('turn-pass-input')?.value || '').trim();
 
             if (!apiUrl && !urls) {
-                localStorage.removeItem('webdrop_turn_config');
+                safeStorageRemove('webdrop_turn_config');
             } else {
-                localStorage.setItem('webdrop_turn_config', JSON.stringify({ apiUrl, urls, username, credential }));
+                safeStorageSet('webdrop_turn_config', JSON.stringify({ apiUrl, urls, username, credential }));
             }
 
             await loadIceServers();
@@ -2120,7 +2272,7 @@
         };
 
         window.clearNetworkSettings = async () => {
-            localStorage.removeItem('webdrop_turn_config');
+            safeStorageRemove('webdrop_turn_config');
             ['turn-api-url-input', 'turn-url-input', 'turn-user-input', 'turn-pass-input'].forEach(id => {
                 const el = document.getElementById(id);
                 if (el) el.value = '';
@@ -2274,6 +2426,7 @@
         }
 
         async function initPeer(pin) {
+            const myNonce = ++peerInitNonce;
             clearPeerReconnectTimer();
             peerReady = false;
 
@@ -2284,10 +2437,15 @@
             updateAppStatus('connecting', 'Connecting...');
 
             const loaded = await ensurePeerJsLoaded();
+            if (myNonce !== peerInitNonce) return;
             if (!loaded) {
                 updateAppStatus('error', 'Signaling Library Failed');
                 showToast('Could not load PeerJS signaling library. Check internet or adblocker.', 'error');
                 return;
+            }
+
+            if (peer && !peer.destroyed) {
+                try { peer.destroy(); } catch(e){}
             }
 
             const currentPeer = new Peer(String(pin), {
@@ -2314,15 +2472,19 @@
                 }
 
                 // One-shot auto-connect from invite link (?c=12345) or queued click during wakeup
-                const autoPin = pendingInvitePin || pendingAutoConnectPin;
-                if (autoPin) {
+                const autoTarget = pendingInvitePin
+                    ? { pin: pendingInvitePin, fromAddModal: false }
+                    : pendingAutoConnect;
+                if (autoTarget && autoTarget.pin) {
                     pendingInvitePin = null;
-                    pendingAutoConnectPin = null;
-                    if (autoPin !== myPin && !meshPeers.has(autoPin)) {
-                        const targetInput = document.getElementById('target-id-input');
-                        if (targetInput) targetInput.value = autoPin;
+                    pendingAutoConnect = null;
+                    if (autoTarget.pin !== myPin && !meshPeers.has(autoTarget.pin)) {
+                        if (!autoTarget.fromAddModal) {
+                            const targetInput = document.getElementById('target-id-input');
+                            if (targetInput) targetInput.value = autoTarget.pin;
+                        }
                         setTimeout(() => {
-                            connectToPeer(autoPin);
+                            connectToPeer(autoTarget.pin, { fromAddModal: autoTarget.fromAddModal });
                             if (window.location.search.includes('c=')) {
                                 window.history.replaceState({}, document.title, window.location.pathname);
                             }
@@ -2434,10 +2596,7 @@
                 });
             }
 
-            myPin = Math.floor(10000 + Math.random() * 90000).toString();
-            document.getElementById('my-id-display').innerText = myPin;
-
-            // Check for invite PIN in URL (?c=12345)
+            // Check for invite PIN in URL (?c=12345) before picking myPin so they can never collide
             const urlParams = new URLSearchParams(window.location.search);
             const invitePin = urlParams.get('c');
             if (invitePin && /^\d{5}$/.test(invitePin)) {
@@ -2445,6 +2604,11 @@
                 const targetInput = document.getElementById('target-id-input');
                 if (targetInput) targetInput.value = invitePin;
             }
+
+            do {
+                myPin = Math.floor(10000 + Math.random() * 90000).toString();
+            } while (myPin === pendingInvitePin);
+            document.getElementById('my-id-display').innerText = myPin;
 
             // Load STUN + optional custom TURN servers BEFORE initializing PeerJS
             await loadIceServers();
@@ -2575,17 +2739,23 @@
         window.closeDeviceNameModal = () => {
             const overlay = document.getElementById('name-modal-overlay');
             const card = document.getElementById('name-modal-card');
+            if (!overlay || !card) return;
             overlay.classList.add('opacity-0');
             card.classList.add('scale-95');
-            setTimeout(() => { overlay.classList.add('hidden'); }, 300);
+            setTimeout(() => {
+                if (overlay.classList.contains('opacity-0')) overlay.classList.add('hidden');
+            }, 300);
         };
 
         window.saveDeviceName = () => {
             const input = document.getElementById('device-name-input');
-            const newName = input.value.trim();
-            if (!newName) return;
+            const newName = sanitizeDeviceName(input ? input.value : '');
+            if (!newName) {
+                showToast('Please enter a valid device name', 'warn');
+                return;
+            }
 
-            localStorage.setItem('webdrop_device_name', newName);
+            safeStorageSet('webdrop_device_name', newName);
             updateDeviceNameUI(newName);
             window.closeDeviceNameModal();
 
@@ -2593,10 +2763,12 @@
 
             meshPeers.forEach(p => {
                 if (p.conn && p.conn.open) {
-                    p.conn.send(JSON.stringify({
-                        type: 'device_name_update',
-                        name: newName
-                    }));
+                    try {
+                        p.conn.send(JSON.stringify({
+                            type: 'device_name_update',
+                            name: newName
+                        }));
+                    } catch(e){}
                 }
             });
             showToast(`Device renamed to "${newName}"`, 'success');
@@ -2655,9 +2827,13 @@
 
         window.closeQrModal = () => {
             const overlay = document.getElementById('qr-modal-overlay');
+            const card = document.getElementById('qr-modal-card');
+            if (!overlay || !card) return;
             overlay.classList.add('opacity-0');
-            document.getElementById('qr-modal-card').classList.add('scale-95');
-            setTimeout(() => { overlay.classList.add('hidden'); }, 300);
+            card.classList.add('scale-95');
+            setTimeout(() => {
+                if (overlay.classList.contains('opacity-0')) overlay.classList.add('hidden');
+            }, 300);
         };
 
         function setupVisibilityHandler() {
@@ -2676,7 +2852,12 @@
                         initPeer(myPin);
                     }
                 }
-                if (forceRadarUpdate) forceRadarUpdate();
+                if (forceRadarUpdate) {
+                    forceRadarUpdate();
+                } else if (!window.myIp && myPin && navigator.onLine !== false) {
+                    // Retry Radar initialization if the page originally opened offline
+                    initRadarService(myPin);
+                }
                 checkSharedTargetItems();
             };
 
@@ -2720,7 +2901,7 @@
             if (overlay) overlay.classList.add('opacity-0');
             if (card) card.classList.add('scale-95');
             setTimeout(() => {
-                if (overlay && !pendingConn) overlay.classList.add('hidden');
+                if (overlay && overlay.classList.contains('opacity-0') && !pendingConn) overlay.classList.add('hidden');
             }, 250);
         }
 
@@ -2772,13 +2953,23 @@
             }
             if (outgoingConns.has(remotePeerId)) {
                 if (String(myPin) < String(remotePeerId)) {
-                    // Smaller PIN keeps its outgoing connection; politely close incoming duplicate
+                    // Smaller PIN keeps its outgoing connection; politely close incoming duplicate once open (or after 4s)
+                    let glareClosed = false;
+                    const closeDuplicate = () => {
+                        if (glareClosed) return;
+                        glareClosed = true;
+                        try { connection.close(); } catch(e){}
+                    };
                     const sendGlareAndClose = () => {
+                        if (glareClosed) return;
                         try { connection.send(JSON.stringify({ type: 'conn_glare' })); } catch(e){}
-                        setTimeout(() => { try { connection.close(); } catch(e){} }, 100);
+                        setTimeout(closeDuplicate, 150);
                     };
                     if (connection.open) sendGlareAndClose();
-                    else connection.on('open', sendGlareAndClose);
+                    else {
+                        connection.on('open', sendGlareAndClose);
+                        setTimeout(closeDuplicate, 4000);
+                    }
                     return;
                 } else {
                     // Larger PIN cancels its outgoing attempt and auto-accepts incoming (user already clicked Connect!)
@@ -2899,12 +3090,24 @@
             hideSecurityModal();
             if (connToDecline) {
                 connToDecline._declinedByUser = true;
-                if (connToDecline.open) {
-                    try { connToDecline.send(JSON.stringify({ type: 'conn_declined' })); } catch(e){}
-                }
-                setTimeout(() => {
+                let closed = false;
+                const finishClose = () => {
+                    if (closed) return;
+                    closed = true;
                     try { connToDecline.close(); } catch(e){}
-                }, 80);
+                };
+                const sendDeclineAndClose = () => {
+                    if (closed) return;
+                    try { connToDecline.send(JSON.stringify({ type: 'conn_declined' })); } catch(e){}
+                    setTimeout(finishClose, 120);
+                };
+                if (connToDecline.open) {
+                    sendDeclineAndClose();
+                } else {
+                    // Wait briefly for DataChannel to finish opening so initiator gets instant conn_declined instead of 20s timeout
+                    connToDecline.on('open', sendDeclineAndClose);
+                    setTimeout(finishClose, 3000);
+                }
             }
             setTimeout(showNextQueuedIncomingConnection, 300);
         };
@@ -2964,6 +3167,7 @@
         }
 
         window.cancelOutgoingConnections = (silent = false) => {
+            pendingAutoConnect = null;
             const pins = Array.from(outgoingConns.keys());
             pins.forEach(pin => cleanupOutgoingConnection(pin, true));
             if (meshPeers.size === 0) {
@@ -2999,7 +3203,7 @@
 
             // Ensure PeerJS signaling socket is alive before calling peer.connect()
             if (!isPeerSocketHealthy()) {
-                pendingAutoConnectPin = targetPin;
+                pendingAutoConnect = { pin: targetPin, fromAddModal };
                 showToast('Waking up signaling server, will connect automatically...', 'info');
                 if (!peer || peer.destroyed) initPeer(myPin);
                 else if (peer.disconnected) {
@@ -3227,7 +3431,9 @@
                 conn: connection,
                 name: deviceName,
                 iconInfo: styleInfo,
-                e2ee: { ready: false, key: null, numbers: '----', emojis: '----', verified: false }
+                e2ee: { ready: false, key: null, numbers: '----', emojis: '----', verified: false },
+                e2eePendingQueue: [],
+                _iceDisconnectTimer: null
             };
 
             meshPeers.set(peerId, peerRecord);
@@ -3244,6 +3450,28 @@
             connection.on('data', (data) => handleIncomingData(data, peerId));
             connection.on('close', () => window.disconnectPeer(peerId, connection));
             connection.on('error', (err) => console.warn('Conn error for peer:', peerId, err));
+            if (typeof connection.on === 'function') {
+                connection.on('iceStateChanged', (state) => {
+                    if (meshPeers.get(peerId)?.conn !== connection) return;
+                    if (state === 'connected' || state === 'completed') {
+                        if (peerRecord._iceDisconnectTimer) {
+                            clearTimeout(peerRecord._iceDisconnectTimer);
+                            peerRecord._iceDisconnectTimer = null;
+                        }
+                    } else if (state === 'failed' || state === 'closed') {
+                        window.disconnectPeer(peerId, connection);
+                    } else if (state === 'disconnected' && !peerRecord._iceDisconnectTimer) {
+                        // Allow brief Wi-Fi hiccups to self-heal, otherwise clean up dead peer after 12s
+                        peerRecord._iceDisconnectTimer = setTimeout(() => {
+                            peerRecord._iceDisconnectTimer = null;
+                            const pcState = connection.peerConnection?.iceConnectionState;
+                            if (pcState === 'disconnected' || pcState === 'failed' || pcState === 'closed' || !connection.open) {
+                                window.disconnectPeer(peerId, connection);
+                            }
+                        }, 12000);
+                    }
+                });
+            }
 
             // Replay any early data messages received during handshake / modal
             if (connection._earlyDataQueue && connection._earlyDataQueue.length > 0) {
@@ -3254,6 +3482,18 @@
 
             // Initiate end-to-end encryption key exchange
             setupPeerE2EE(peerRecord);
+
+            // If a live Screen Cast is already in progress, stream to the newly joined peer automatically
+            if (activeScreenStream && peer && !connection._isOffline && connection.open) {
+                try {
+                    const call = peer.call(peerId, activeScreenStream, {
+                        metadata: { type: 'screencast', hostName: getSavedDeviceName() }
+                    });
+                    screenCastCalls.set(peerId, call);
+                } catch(err) {
+                    console.warn('Could not stream active screencast to new peer:', peerId, err);
+                }
+            }
 
             updateActiveViewUI();
             checkPendingSharedItemsForMesh();
@@ -3281,6 +3521,53 @@
             e.target.value = '';
         };
 
+        async function extractFilesFromDataTransfer(dataTransfer) {
+            if (!dataTransfer) return [];
+            const items = dataTransfer.items ? Array.from(dataTransfer.items) : [];
+            const hasEntries = items.length > 0 && items.some(it => typeof it.webkitGetAsEntry === 'function');
+            if (!hasEntries) {
+                return dataTransfer.files ? Array.from(dataTransfer.files) : [];
+            }
+
+            const collected = [];
+            const readEntry = (entry) => new Promise((resolve) => {
+                if (!entry) return resolve();
+                if (entry.isFile) {
+                    entry.file(
+                        (file) => { if (file) collected.push(file); resolve(); },
+                        () => resolve()
+                    );
+                } else if (entry.isDirectory) {
+                    const reader = entry.createReader();
+                    const readBatch = () => {
+                        reader.readEntries(async (entries) => {
+                            if (!entries || entries.length === 0) return resolve();
+                            for (const child of entries) {
+                                await readEntry(child);
+                            }
+                            readBatch();
+                        }, () => resolve());
+                    };
+                    readBatch();
+                } else {
+                    resolve();
+                }
+            });
+
+            const entries = items
+                .filter(it => it.kind === 'file')
+                .map(it => it.webkitGetAsEntry())
+                .filter(Boolean);
+
+            for (const entry of entries) {
+                await readEntry(entry);
+            }
+            if (collected.length === 0 && dataTransfer.files && dataTransfer.files.length > 0) {
+                return Array.from(dataTransfer.files);
+            }
+            return collected;
+        }
+
         function setupDragAndDrop() {
             const dropZone = document.getElementById('drop-zone');
             if (!dropZone) return;
@@ -3295,9 +3582,10 @@
             ['dragleave', 'drop'].forEach(eventName => {
                 dropZone.addEventListener(eventName, () => dropZone.classList.remove('drag-active'), false);
             });
-            dropZone.addEventListener('drop', (e) => {
-                if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-                    enqueueFiles(Array.from(e.dataTransfer.files));
+            dropZone.addEventListener('drop', async (e) => {
+                const files = await extractFilesFromDataTransfer(e.dataTransfer);
+                if (files.length > 0) {
+                    enqueueFiles(files);
                 }
             }, false);
         }
@@ -3309,8 +3597,13 @@
             if (e.clipboardData) {
                 if (e.clipboardData.files && e.clipboardData.files.length > 0) {
                     e.preventDefault();
-                    enqueueFiles(Array.from(e.clipboardData.files));
-                    showToast(`Pasted ${e.clipboardData.files.length} file(s) from clipboard!`, 'success');
+                    const files = Array.from(e.clipboardData.files);
+                    if (meshPeers.size > 0) {
+                        enqueueFiles(files);
+                        showToast(`Pasted ${files.length} file(s) from clipboard!`, 'success');
+                    } else {
+                        handleIncomingSharedFiles(files, 'clipboard');
+                    }
                     return;
                 }
                 if (!isTextInput && e.clipboardData.types.includes('text/plain')) {
@@ -3346,8 +3639,8 @@
         function formatBytes(bytes) {
             if (!bytes || bytes <= 0) return '0 B';
             const k = 1024;
-            const sizes = ['B', 'KB', 'MB', 'GB'];
-            const i = Math.floor(Math.log(bytes) / Math.log(k));
+            const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
+            const i = Math.min(sizes.length - 1, Math.floor(Math.log(bytes) / Math.log(k)));
             return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
         }
 
@@ -3367,8 +3660,10 @@
             return `ETA: ${m}m ${s}s`;
         }
 
-        function updateTransferMetrics(current, total) {
-            const percent = total > 0 ? Math.min(100, Math.round((current / total) * 100)) : 0;
+        function updateTransferMetrics(current, total, completed = false) {
+            const percent = total > 0
+                ? Math.min(100, Math.round((current / total) * 100))
+                : (completed ? 100 : 0);
             const percentEl = document.getElementById('transfer-percent');
             const barEl = document.getElementById('transfer-progress-bar');
             const ratioEl = document.getElementById('transfer-size-ratio');
@@ -3396,19 +3691,73 @@
             }
         }
 
-        async function processNextFile() {
-            if (fileQueue.length === 0) {
-                isTransferring = false;
-                document.getElementById('transfer-overlay').classList.add('hidden');
+        function getChunkSizeForTargets(targets) {
+            let chunkSize = CHUNK_SIZE;
+            for (const t of targets) {
+                if (t.conn && t.conn._isOffline) {
+                    const maxMsg = t.conn.peerConnection?.sctp?.maxMessageSize || OFFLINE_MAX_CHUNK_SIZE;
+                    const safeLimit = Math.max(16 * 1024, Math.min(OFFLINE_MAX_CHUNK_SIZE, maxMsg - 1024));
+                    chunkSize = Math.min(chunkSize, safeLimit);
+                }
+            }
+            return chunkSize;
+        }
+
+        async function cleanupOpfsFile(fileName) {
+            if (!fileName || !opfsAvailable) return;
+            try {
+                const root = await navigator.storage.getDirectory();
+                await root.removeEntry(fileName);
+            } catch(e){}
+            createdOpfsFiles.delete(fileName);
+        }
+
+        function resetTransferState(hideOverlay = true) {
+            if (transferOverlayHideTimer) {
+                clearTimeout(transferOverlayHideTimer);
+                transferOverlayHideTimer = null;
+            }
+            const prev = transferState;
+            if (prev?.reader) {
+                try { prev.reader.abort(); } catch(e){}
+            }
+            if (prev?.opfsWriter) {
+                const writer = prev.opfsWriter;
+                const opfsFileName = prev.opfsFileName;
+                Promise.resolve(prev.writeChain).catch(() => {})
+                    .then(() => writer.abort().catch(() => writer.close().catch(() => {})))
+                    .then(() => cleanupOpfsFile(opfsFileName));
+            }
+            isTransferring = false;
+            transferState = {
+                role: null, file: null, offset: 0, reader: null,
+                receivedBuffers: [], receivedBytes: 0, meta: null,
+                senderPeerId: null, targets: [], targetAcks: new Set(),
+                isSendingChunk: false, isAssembling: false,
+                opfsWriter: null, opfsFileName: null, opfsHandle: null, writeChain: null
+            };
+            if (hideOverlay) {
+                const overlay = document.getElementById('transfer-overlay');
+                if (overlay) overlay.classList.add('hidden');
                 releaseWakeLock();
+            }
+        }
+
+        async function processNextFile() {
+            if (transferBusyRetryTimer) {
+                clearTimeout(transferBusyRetryTimer);
+                transferBusyRetryTimer = null;
+            }
+            if (fileQueue.length === 0) {
+                transferBusyRetries = 0;
+                resetTransferState(true);
                 return;
             }
 
             const targets = getTargetPeers();
             if (targets.length === 0) {
-                isTransferring = false;
-                document.getElementById('transfer-overlay').classList.add('hidden');
-                releaseWakeLock();
+                transferBusyRetries = 0;
+                resetTransferState(true);
                 showToast('No active target connected', 'warn');
                 return;
             }
@@ -3416,30 +3765,44 @@
             requestWakeLock();
             isTransferring = true;
             const file = fileQueue.shift();
+            const chunkSize = getChunkSizeForTargets(targets);
             
             transferState = { 
                 role: 'sender', 
                 file: file, 
                 offset: 0, 
+                chunkSize: chunkSize,
                 reader: new FileReader(),
                 targets: targets,
                 targetAcks: new Set(),
-                isSendingChunk: false
+                isSendingChunk: false,
+                isAssembling: false,
+                opfsWriter: null, opfsFileName: null, opfsHandle: null, writeChain: null
             };
             initTransferMetrics(file.size);
             showTransferUI('sender', file.name, fileQueue.length);
 
+            let sentCount = 0;
             targets.forEach(t => {
                 if (t.conn && t.conn.open) {
-                    t.conn.send(JSON.stringify({ 
-                        type: 'meta', 
-                        senderName: getSavedDeviceName(),
-                        name: file.name, 
-                        size: file.size, 
-                        mime: file.type || 'application/octet-stream' 
-                    }));
+                    try {
+                        t.conn.send(JSON.stringify({ 
+                            type: 'meta', 
+                            senderName: getSavedDeviceName(),
+                            name: file.name, 
+                            size: file.size, 
+                            mime: file.type || 'application/octet-stream' 
+                        }));
+                        sentCount++;
+                    } catch(e) {
+                        console.warn('Failed to send file metadata to peer:', t.id, e);
+                    }
                 }
             });
+
+            if (sentCount === 0) {
+                await handleTransferCancelled('No open peer connections available for transfer.');
+            }
         }
 
         function sendNextChunk() {
@@ -3449,29 +3812,70 @@
             if (state.offset >= state.file.size) {
                 state.targets.forEach(t => {
                     if (t.conn && t.conn.open) {
-                        t.conn.send(JSON.stringify({ type: 'eof' }));
+                        try { t.conn.send(JSON.stringify({ type: 'eof' })); } catch(e){}
                     }
                 });
-                updateTransferMetrics(state.file.size, state.file.size);
-                setTimeout(processNextFile, 500);
+                transferBusyRetries = 0;
+                updateTransferMetrics(state.file.size, state.file.size, true);
+                if (fileQueue.length > 0) {
+                    setTimeout(() => {
+                        if (transferState === state) processNextFile();
+                    }, 200);
+                } else {
+                    isTransferring = false;
+                    if (transferOverlayHideTimer) clearTimeout(transferOverlayHideTimer);
+                    transferOverlayHideTimer = setTimeout(() => {
+                        transferOverlayHideTimer = null;
+                        if (!isTransferring) {
+                            document.getElementById('transfer-overlay')?.classList.add('hidden');
+                            releaseWakeLock();
+                        }
+                    }, 450);
+                }
                 return;
             }
 
             state.isSendingChunk = true;
-            const slice = state.file.slice(state.offset, state.offset + CHUNK_SIZE);
+            const step = state.chunkSize || CHUNK_SIZE;
+            const slice = state.file.slice(state.offset, state.offset + step);
             state.reader.onload = (e) => {
-                if (!isTransferring || state.role !== 'sender') return;
+                if (!isTransferring || transferState !== state || state.role !== 'sender') return;
                 const buffer = e.target.result;
+                let delivered = 0;
                 state.targets.forEach(t => {
                     if (t.conn && t.conn.open) {
-                        t.conn.send(buffer);
+                        try {
+                            t.conn.send(buffer);
+                            delivered++;
+                        } catch (err) {
+                            console.warn('Chunk send failed for peer:', t.id, err);
+                        }
                     }
                 });
+                state.isSendingChunk = false;
+                if (delivered === 0) {
+                    handleTransferCancelled('Transfer failed: peer connection closed mid-stream.');
+                    return;
+                }
                 state.offset += slice.size;
                 updateTransferMetrics(state.offset, state.file.size);
-                state.isSendingChunk = false;
             };
-            state.reader.readAsArrayBuffer(slice);
+            state.reader.onerror = () => {
+                if (transferState !== state) return;
+                state.isSendingChunk = false;
+                state.targets.forEach(t => {
+                    if (t.conn && t.conn.open) {
+                        try { t.conn.send(JSON.stringify({ type: 'cancel' })); } catch(e){}
+                    }
+                });
+                handleTransferCancelled(`Could not read "${state.file?.name || 'file'}" from disk.`);
+            };
+            try {
+                state.reader.readAsArrayBuffer(slice);
+            } catch (err) {
+                state.isSendingChunk = false;
+                handleTransferCancelled(`Could not read file: ${err.message}`);
+            }
         }
 
         async function handleIncomingData(data, senderPeerId) {
@@ -3489,37 +3893,122 @@
                     return;
                 } else if (msg.type === 'conn_accepted') {
                     if (peerRecord && msg.deviceName && msg.deviceName !== peerRecord.name) {
-                        peerRecord.name = msg.deviceName;
-                        peerRecord.iconInfo = getIconForDevice(msg.deviceName);
-                        updateActiveViewUI();
+                        const clean = sanitizeDeviceName(msg.deviceName);
+                        if (clean) {
+                            peerRecord.name = clean;
+                            peerRecord.iconInfo = getIconForDevice(clean);
+                            updateActiveViewUI();
+                        }
+                    }
+                    return;
+                } else if (msg.type === 'offline_hello') {
+                    if (peerRecord && msg.name) {
+                        const clean = sanitizeDeviceName(msg.name);
+                        if (clean && clean !== peerRecord.name) {
+                            peerRecord.name = clean;
+                            peerRecord.iconInfo = getIconForDevice(clean);
+                            updateActiveViewUI();
+                        }
                     }
                     return;
                 } else if (msg.type === 'conn_declined') {
                     window.disconnectPeer(senderPeerId, peerRecord?.conn);
                     return;
                 } else if (msg.type === 'e2ee_handshake') {
-                    if (peerRecord) {
+                    if (peerRecord && Array.isArray(msg.pubKey)) {
                         await handlePeerE2EEHandshake(peerRecord, msg.pubKey);
                     }
                 } else if (msg.type === 'meta') {
+                    // Prevent concurrent transfer corruption if another transfer is already in progress
+                    if (isTransferring) {
+                        try {
+                            peerRecord?.conn?.send(JSON.stringify({ type: 'transfer_busy' }));
+                        } catch(e){}
+                        return;
+                    }
+
                     requestWakeLock();
                     isTransferring = true;
-                    transferState = { 
-                        role: 'receiver', 
-                        receivedBuffers: [], 
-                        receivedBytes: 0, 
-                        meta: msg,
+                    const rawSize = Number(msg.size);
+                    const expectedSize = (Number.isFinite(rawSize) && rawSize > 0) ? rawSize : 0;
+                    const cleanFileName = String(msg.name || 'download')
+                        .replace(/[\u0000-\u001F\u007F/\\]/g, '_')
+                        .trim()
+                        .slice(0, 255) || 'download';
+                    const rxState = {
+                        role: 'receiver',
+                        receivedBuffers: [],
+                        receivedBytes: 0,
+                        meta: {
+                            name: cleanFileName,
+                            size: expectedSize,
+                            mime: String(msg.mime || 'application/octet-stream'),
+                            senderName: msg.senderName
+                        },
                         senderPeerId: senderPeerId,
-                        senderName: msg.senderName || peerRecord?.name || 'Peer',
-                        isAssembling: false
+                        senderName: sanitizeDeviceName(msg.senderName) || peerRecord?.name || 'Peer',
+                        isAssembling: false,
+                        opfsWriter: null,
+                        opfsFileName: null,
+                        opfsHandle: null,
+                        writeChain: Promise.resolve()
                     };
+                    transferState = rxState;
 
-                    initTransferMetrics(msg.size);
-                    showTransferUI('receiver', msg.name, 0);
-                    peerRecord?.conn?.send(JSON.stringify({ type: 'ack' }));
+                    // Stream large files (>= 50 MB) straight to OPFS disk when supported to prevent RAM exhaustion
+                    if (opfsAvailable && expectedSize >= OPFS_STREAM_THRESHOLD) {
+                        try {
+                            const root = await navigator.storage.getDirectory();
+                            const tempName = `webdrop_rx_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+                            const handle = await root.getFileHandle(tempName, { create: true });
+                            const writer = await handle.createWritable();
+                            if (transferState !== rxState || !isTransferring) {
+                                await writer.abort().catch(() => {});
+                                await root.removeEntry(tempName).catch(() => {});
+                                return;
+                            }
+                            rxState.opfsHandle = handle;
+                            rxState.opfsWriter = writer;
+                            rxState.opfsFileName = tempName;
+                            createdOpfsFiles.add(tempName);
+                        } catch (err) {
+                            console.warn('OPFS streaming unavailable for this file, falling back to RAM Blob:', err);
+                            rxState.opfsHandle = null;
+                            rxState.opfsWriter = null;
+                            rxState.opfsFileName = null;
+                        }
+                    }
 
+                    initTransferMetrics(expectedSize);
+                    showTransferUI('receiver', rxState.meta.name, 0);
+                    try { peerRecord?.conn?.send(JSON.stringify({ type: 'ack' })); } catch(e){}
+
+                } else if (msg.type === 'transfer_busy') {
+                    if (isTransferring && transferState.role === 'sender' && transferState.targets?.some(t => t.id === senderPeerId)) {
+                        const retryFile = transferState.file;
+                        // Cancel any sibling broadcast targets that already accepted meta so they don't stay stuck busy
+                        transferState.targets.forEach(t => {
+                            if (t.id !== senderPeerId && t.conn && t.conn.open) {
+                                try { t.conn.send(JSON.stringify({ type: 'cancel' })); } catch(e){}
+                            }
+                        });
+                        if (retryFile && transferBusyRetries < 5) {
+                            transferBusyRetries++;
+                            fileQueue.unshift(retryFile);
+                            resetTransferState(true);
+                            showToast(`${peerRecord?.name || 'Peer'} is busy with another transfer — retrying shortly...`, 'info');
+                            transferBusyRetryTimer = setTimeout(() => {
+                                transferBusyRetryTimer = null;
+                                if (!isTransferring && fileQueue.length > 0) processNextFile();
+                            }, 2000);
+                        } else {
+                            transferBusyRetries = 0;
+                            await handleTransferCancelled(`${peerRecord?.name || 'Peer'} is busy with another transfer.`);
+                        }
+                    }
                 } else if (msg.type === 'ack') {
-                    if (transferState && transferState.role === 'sender') {
+                    if (isTransferring && transferState && transferState.role === 'sender') {
+                        if (!transferState.targets.some(t => t.id === senderPeerId)) return;
                         transferState.targetAcks.add(senderPeerId);
                         const openTargets = transferState.targets.filter(t => t.conn && t.conn.open);
                         if (openTargets.length === 0) {
@@ -3527,92 +4016,176 @@
                             return;
                         }
                         const allAcked = openTargets.every(t => transferState.targetAcks.has(t.id));
-                        if (allAcked || transferState.targetAcks.size >= openTargets.length) {
+                        if (allAcked) {
                             transferState.targetAcks.clear();
                             sendNextChunk();
                         }
                     }
                 } else if (msg.type === 'eof') {
-                    assembleAndDownloadReceivedFile();
-                } else if (msg.type === 'cancel') {
-                    await handleTransferCancelled('Transfer was cancelled by peer.');
-                } else if (msg.type === 'text_snippet') {
-                    addTextToHistory(msg.text, 'received', msg.senderName || peerRecord?.name);
-                    showToast(`Received text snippet from ${msg.senderName || 'peer'}!`, 'info');
-                } else if (msg.type === 'e2ee_text') {
-                    let plainText = '';
-                    if (peerRecord?.e2ee?.ready && peerRecord.e2ee.key) {
-                        try {
-                            const decrypted = await window.crypto.subtle.decrypt(
-                                { name: "AES-GCM", iv: new Uint8Array(msg.iv) },
-                                peerRecord.e2ee.key,
-                                new Uint8Array(msg.cipher)
-                            );
-                            plainText = new TextDecoder().decode(decrypted);
-                        } catch(e) {
-                            plainText = '[Encrypted text decryption failed]';
-                        }
-                    } else {
-                        plainText = '[Encrypted text: Waiting for handshake]';
+                    if (isTransferring && transferState?.role === 'receiver' && transferState.senderPeerId === senderPeerId) {
+                        await assembleAndDownloadReceivedFile();
                     }
-                    addTextToHistory(plainText, 'received', msg.senderName || peerRecord?.name);
-                    showToast(`Received encrypted text snippet from ${msg.senderName || 'peer'}!`, 'info');
+                } else if (msg.type === 'cancel') {
+                    if (!isTransferring || !transferState) return;
+                    if (transferState.role === 'receiver' && transferState.senderPeerId === senderPeerId) {
+                        await handleTransferCancelled('Transfer was cancelled by sender.');
+                    } else if (transferState.role === 'sender' && transferState.targets?.some(t => t.id === senderPeerId)) {
+                        transferState.targets = transferState.targets.filter(t => t.id !== senderPeerId);
+                        transferState.targetAcks.delete(senderPeerId);
+                        const openTargets = transferState.targets.filter(t => t.conn && t.conn.open);
+                        if (openTargets.length === 0) {
+                            await handleTransferCancelled('Transfer was cancelled by peer.');
+                        } else {
+                            showToast(`${peerRecord?.name || 'Peer'} cancelled; continuing to remaining device(s).`, 'warn');
+                            if (!transferState.isSendingChunk && openTargets.every(t => transferState.targetAcks.has(t.id))) {
+                                transferState.targetAcks.clear();
+                                sendNextChunk();
+                            }
+                        }
+                    }
+                } else if (msg.type === 'text_snippet') {
+                    if (typeof msg.text === 'string') {
+                        addTextToHistory(msg.text, 'received', sanitizeDeviceName(msg.senderName) || peerRecord?.name);
+                        showToast(`Received text snippet from ${sanitizeDeviceName(msg.senderName) || peerRecord?.name || 'peer'}!`, 'info');
+                    }
+                } else if (msg.type === 'e2ee_text') {
+                    if (peerRecord?.e2ee?.ready && peerRecord.e2ee.key) {
+                        await decryptAndDisplayE2eeText(peerRecord, msg);
+                    } else if (peerRecord && !e2eeUnsupported) {
+                        // Queue encrypted message briefly while ECDH key derivation completes
+                        if (!peerRecord.e2eePendingQueue) peerRecord.e2eePendingQueue = [];
+                        const pendingItem = { msg, timer: null };
+                        pendingItem.timer = setTimeout(() => {
+                            const idx = peerRecord.e2eePendingQueue?.indexOf(pendingItem) ?? -1;
+                            if (idx !== -1) {
+                                peerRecord.e2eePendingQueue.splice(idx, 1);
+                                decryptAndDisplayE2eeText(peerRecord, msg);
+                            }
+                        }, 6000);
+                        peerRecord.e2eePendingQueue.push(pendingItem);
+                    } else {
+                        await decryptAndDisplayE2eeText(peerRecord, msg);
+                    }
                 } else if (msg.type === 'device_name_update') {
-                    if (peerRecord) {
-                        peerRecord.name = msg.name;
-                        peerRecord.iconInfo = getIconForDevice(msg.name);
+                    const clean = sanitizeDeviceName(msg.name);
+                    if (peerRecord && clean) {
+                        peerRecord.name = clean;
+                        peerRecord.iconInfo = getIconForDevice(clean);
                         updateActiveViewUI();
-                        showToast(`Device renamed to "${msg.name}"`, 'info');
+                        showToast(`Device renamed to "${clean}"`, 'info');
                     }
                 } else if (msg.type === 'screencast_stopped') {
                     window.closeScreencastModal();
                     showToast('Screen cast presentation ended', 'info');
                 }
             } else {
-                // Incoming binary chunk (ArrayBuffer)
+                // Incoming binary chunk (ArrayBuffer / TypedArray / Blob)
                 const state = transferState;
-                if (!state || !state.meta || state.role !== 'receiver') return;
+                if (!isTransferring || !state || !state.meta || state.role !== 'receiver') return;
+                if (senderPeerId !== state.senderPeerId) return;
 
-                state.receivedBuffers.push(data);
-                state.receivedBytes += (data.byteLength || 0);
-                updateTransferMetrics(state.receivedBytes, state.meta.size);
-                peerRecord?.conn?.send(JSON.stringify({ type: 'ack' }));
+                const chunkBytes = data instanceof Blob ? data.size : (data?.byteLength || 0);
+                if (chunkBytes <= 0) return;
+
+                if (state.opfsWriter) {
+                    state.writeChain = state.writeChain.then(async () => {
+                        if (transferState !== state || !state.opfsWriter) return;
+                        try {
+                            await state.opfsWriter.write(data);
+                            state.receivedBytes += chunkBytes;
+                            updateTransferMetrics(state.receivedBytes, state.meta.size);
+                            peerRecord?.conn?.send(JSON.stringify({ type: 'ack' }));
+                        } catch (err) {
+                            console.error('OPFS write failed:', err);
+                            try { peerRecord?.conn?.send(JSON.stringify({ type: 'cancel' })); } catch(e){}
+                            handleTransferCancelled('Disk write failed while receiving large file.');
+                        }
+                    });
+                } else {
+                    state.receivedBuffers.push(data);
+                    state.receivedBytes += chunkBytes;
+                    updateTransferMetrics(state.receivedBytes, state.meta.size);
+                    try { peerRecord?.conn?.send(JSON.stringify({ type: 'ack' })); } catch(e){}
+                }
             }
         }
 
         window.cancelTransfer = async () => {
             if (!isTransferring) return;
-            getTargetPeers().forEach(t => {
-                if (t.conn && t.conn.open) t.conn.send(JSON.stringify({ type: 'cancel' }));
-            });
+            const state = transferState;
+            if (state.role === 'receiver' && state.senderPeerId) {
+                const sender = meshPeers.get(state.senderPeerId);
+                if (sender?.conn?.open) {
+                    try { sender.conn.send(JSON.stringify({ type: 'cancel' })); } catch(e){}
+                }
+            } else if (state.role === 'sender' && Array.isArray(state.targets)) {
+                state.targets.forEach(t => {
+                    if (t.conn && t.conn.open) {
+                        try { t.conn.send(JSON.stringify({ type: 'cancel' })); } catch(e){}
+                    }
+                });
+            }
+            fileQueue = [];
+            transferBusyRetries = 0;
+            if (transferBusyRetryTimer) { clearTimeout(transferBusyRetryTimer); transferBusyRetryTimer = null; }
             await handleTransferCancelled('You cancelled the transfer.');
         };
 
         async function handleTransferCancelled(reason) {
-            isTransferring = false;
-            transferState = { role: null, file: null, offset: 0, reader: null, receivedBuffers: [], receivedBytes: 0, meta: null, senderPeerId: null, targets: [], targetAcks: new Set(), isSendingChunk: false, isAssembling: false };
-            document.getElementById('transfer-overlay').classList.add('hidden');
-            releaseWakeLock();
+            resetTransferState(true);
             showToast(reason, 'warn');
         }
 
-        function assembleAndDownloadReceivedFile() {
+        async function assembleAndDownloadReceivedFile() {
             const state = transferState;
             if (!state || state.isAssembling) return;
             state.isAssembling = true;
-            isTransferring = false;
 
-            const blob = new Blob(state.receivedBuffers, { type: state.meta?.mime || 'application/octet-stream' });
-            addFileToHistory(blob, state.meta?.name || 'download', state.meta?.size || blob.size, state.senderName);
-            updateTransferMetrics(state.meta?.size || blob.size, state.meta?.size || blob.size);
-            
-            setTimeout(() => {
-                document.getElementById('transfer-overlay').classList.add('hidden');
-                releaseWakeLock();
-            }, 500);
+            let fileOrBlob = null;
+            const fileName = state.meta?.name || 'download';
+            const fileMime = state.meta?.mime || 'application/octet-stream';
+            const senderName = state.senderName || '';
+            const expectedSize = state.meta?.size || 0;
+
+            try {
+                if (state.opfsWriter && state.opfsHandle) {
+                    await state.writeChain;
+                    await state.opfsWriter.close();
+                    state.opfsWriter = null;
+                    fileOrBlob = await state.opfsHandle.getFile();
+                    state.opfsFileName = null;
+                    state.opfsHandle = null;
+                } else {
+                    fileOrBlob = new Blob(state.receivedBuffers, { type: fileMime });
+                    // Immediately release chunk buffer references to halve peak RAM usage
+                    state.receivedBuffers = [];
+                }
+            } catch (err) {
+                console.error('Failed to assemble received file:', err);
+                await handleTransferCancelled(`Failed to assemble "${fileName}".`);
+                return;
+            }
+
+            isTransferring = false;
+            const finalSize = expectedSize || fileOrBlob.size;
+            addFileToHistory(fileOrBlob, fileName, finalSize, senderName);
+            updateTransferMetrics(finalSize, finalSize, true);
+
+            if (transferOverlayHideTimer) clearTimeout(transferOverlayHideTimer);
+            transferOverlayHideTimer = setTimeout(() => {
+                transferOverlayHideTimer = null;
+                if (!isTransferring) {
+                    document.getElementById('transfer-overlay')?.classList.add('hidden');
+                    releaseWakeLock();
+                }
+            }, 450);
         }
 
         function showTransferUI(role, filename, queueLeft) {
+            if (transferOverlayHideTimer) {
+                clearTimeout(transferOverlayHideTimer);
+                transferOverlayHideTimer = null;
+            }
             const overlay = document.getElementById('transfer-overlay');
             overlay.classList.remove('hidden');
             document.getElementById('transfer-filename').innerText = filename;
@@ -3632,8 +4205,14 @@
             } else { 
                 qEl.classList.add('hidden'); 
             }
-            
-            updateTransferMetrics(0, transferState.file?.size || transferState.meta?.size || 1);
+
+            const speedEl = document.getElementById('transfer-speed');
+            const etaEl = document.getElementById('transfer-eta');
+            if (speedEl) speedEl.innerText = '0 KB/s';
+            if (etaEl) etaEl.innerText = 'ETA: --';
+
+            const total = transferState.file?.size ?? transferState.meta?.size ?? 0;
+            updateTransferMetrics(0, total, false);
         }
 
         function addFileToHistory(blobOrFile, filename, size, senderName = '') {
@@ -3645,54 +4224,91 @@
             if (clearBtn) clearBtn.classList.remove('hidden');
 
             const url = URL.createObjectURL(blobOrFile);
-            const lower = filename.toLowerCase();
-            const ext = lower.split('.').pop();
-            const safeName = filename.replace(/'/g, "\\'");
+            createdObjectUrls.add(url);
+            const lower = String(filename || 'download').toLowerCase();
+            const ext = lower.includes('.') ? lower.split('.').pop() : '';
             const formattedSize = formatBytes(size);
 
             let type = 'file';
-            let previewEl = '';
+            if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg'].includes(ext)) type = 'image';
+            else if (['mp3', 'wav', 'm4a', 'ogg', 'aac'].includes(ext)) type = 'audio';
+            else if (['mp4', 'webm', 'mov', 'mkv'].includes(ext)) type = 'video';
+            else if (['txt', 'js', 'ts', 'jsx', 'tsx', 'py', 'json', 'html', 'css', 'md', 'csv'].includes(ext)) type = 'text';
 
-            if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg'].includes(ext)) {
-                type = 'image';
-                previewEl = `<img src="${url}" class="w-11 h-11 object-cover rounded-lg shrink-0 border border-white/10 cursor-pointer hover:scale-105 transition-transform" onclick="window.openQuickLook('${url}', '${safeName}', 'image', '${formattedSize}')">`;
-            } else if (['mp3', 'wav', 'm4a', 'ogg', 'aac'].includes(ext)) {
-                type = 'audio';
-                previewEl = `<div class="w-11 h-11 bg-purple-500/20 border border-purple-500/30 rounded-lg shrink-0 flex items-center justify-center text-purple-400 cursor-pointer hover:scale-105 transition-transform" onclick="window.openQuickLook('${url}', '${safeName}', 'audio', '${formattedSize}')"><i class="ph-fill ph-speaker-high text-xl"></i></div>`;
-            } else if (['mp4', 'webm', 'mov', 'mkv'].includes(ext)) {
-                type = 'video';
-                previewEl = `<div class="w-11 h-11 bg-pink-500/20 border border-pink-500/30 rounded-lg shrink-0 flex items-center justify-center text-pink-400 cursor-pointer hover:scale-105 transition-transform" onclick="window.openQuickLook('${url}', '${safeName}', 'video', '${formattedSize}')"><i class="ph-fill ph-play text-xl"></i></div>`;
-            } else if (['txt', 'js', 'ts', 'jsx', 'tsx', 'py', 'json', 'html', 'css', 'md', 'csv'].includes(ext)) {
-                type = 'text';
-                previewEl = `<div class="w-11 h-11 bg-emerald-500/20 border border-emerald-500/30 rounded-lg shrink-0 flex items-center justify-center text-emerald-400 cursor-pointer hover:scale-105 transition-transform" onclick="window.openQuickLook('${url}', '${safeName}', 'text', '${formattedSize}')"><i class="ph-fill ph-file-code text-xl"></i></div>`;
-            } else {
-                previewEl = `<div class="w-11 h-11 bg-black/30 border border-white/5 rounded-lg shrink-0 flex items-center justify-center text-zinc-400 cursor-pointer hover:scale-105 transition-transform" onclick="window.openQuickLook('${url}', '${safeName}', 'file', '${formattedSize}')"><i class="ph-fill ph-file text-xl"></i></div>`;
-            }
-
-            const senderBadge = senderName ? `<span class="text-[10px] text-zinc-500 font-mono">From: ${escapeHtml(senderName)} • </span>` : '';
+            const openPreview = () => window.openQuickLook(url, filename, type, formattedSize);
 
             const item = document.createElement('div');
             item.className = 'bg-white/5 border border-white/10 p-3 rounded-xl flex items-center justify-between hover:bg-white/10 transition-colors fade-in';
-            item.innerHTML = `
-                <div class="flex items-center gap-3 overflow-hidden">
-                    ${previewEl}
-                    <div class="truncate cursor-pointer" onclick="window.openQuickLook('${url}', '${safeName}', '${type}', '${formattedSize}')">
-                        <p class="font-medium text-sm text-white truncate mb-0.5 hover:text-blue-400 transition-colors">${escapeHtml(filename)}</p>
-                        <p class="text-xs text-zinc-500">${senderBadge}${formattedSize}</p>
-                    </div>
-                </div>
-                <div class="flex items-center gap-1.5 shrink-0 ml-2">
-                    <button onclick="window.openQuickLook('${url}', '${safeName}', '${type}', '${formattedSize}')" class="p-2 text-zinc-400 hover:text-white glass-btn rounded-lg transition-colors" title="Quick Look Preview">
-                        <i class="ph-bold ph-eye text-base"></i>
-                    </button>
-                    <a href="${url}" download="${escapeHtml(filename)}" class="bg-blue-600/20 text-blue-400 hover:bg-blue-600 hover:text-white p-2 rounded-lg transition-colors" title="Download">
-                        <i class="ph-bold ph-download-simple text-base"></i>
-                    </a>
-                </div>
-            `;
+
+            const leftGroup = document.createElement('div');
+            leftGroup.className = 'flex items-center gap-3 overflow-hidden';
+
+            let previewNode;
+            if (type === 'image') {
+                previewNode = document.createElement('img');
+                previewNode.src = url;
+                previewNode.alt = filename;
+                previewNode.className = 'w-11 h-11 object-cover rounded-lg shrink-0 border border-white/10 cursor-pointer hover:scale-105 transition-transform';
+            } else {
+                previewNode = document.createElement('div');
+                const iconMap = {
+                    audio: { cls: 'bg-purple-500/20 border-purple-500/30 text-purple-400', icon: 'ph-speaker-high' },
+                    video: { cls: 'bg-pink-500/20 border-pink-500/30 text-pink-400', icon: 'ph-play' },
+                    text:  { cls: 'bg-emerald-500/20 border-emerald-500/30 text-emerald-400', icon: 'ph-file-code' },
+                    file:  { cls: 'bg-black/30 border-white/5 text-zinc-400', icon: 'ph-file' }
+                }[type];
+                previewNode.className = `w-11 h-11 ${iconMap.cls} border rounded-lg shrink-0 flex items-center justify-center cursor-pointer hover:scale-105 transition-transform`;
+                previewNode.innerHTML = `<i class="ph-fill ${iconMap.icon} text-xl"></i>`;
+            }
+            previewNode.addEventListener('click', openPreview);
+
+            const metaBox = document.createElement('div');
+            metaBox.className = 'truncate cursor-pointer';
+            metaBox.addEventListener('click', openPreview);
+
+            const titleP = document.createElement('p');
+            titleP.className = 'font-medium text-sm text-white truncate mb-0.5 hover:text-blue-400 transition-colors';
+            titleP.textContent = filename;
+
+            const subP = document.createElement('p');
+            subP.className = 'text-xs text-zinc-500';
+            if (senderName) {
+                const badge = document.createElement('span');
+                badge.className = 'text-[10px] text-zinc-500 font-mono';
+                badge.textContent = `From: ${senderName} • `;
+                subP.appendChild(badge);
+            }
+            subP.appendChild(document.createTextNode(formattedSize));
+
+            metaBox.appendChild(titleP);
+            metaBox.appendChild(subP);
+            leftGroup.appendChild(previewNode);
+            leftGroup.appendChild(metaBox);
+
+            const actions = document.createElement('div');
+            actions.className = 'flex items-center gap-1.5 shrink-0 ml-2';
+
+            const previewBtn = document.createElement('button');
+            previewBtn.className = 'p-2 text-zinc-400 hover:text-white glass-btn rounded-lg transition-colors cursor-pointer';
+            previewBtn.title = 'Quick Look Preview';
+            previewBtn.innerHTML = '<i class="ph-bold ph-eye text-base"></i>';
+            previewBtn.addEventListener('click', openPreview);
+
+            const dlLink = document.createElement('a');
+            dlLink.href = url;
+            dlLink.download = filename;
+            dlLink.className = 'bg-blue-600/20 text-blue-400 hover:bg-blue-600 hover:text-white p-2 rounded-lg transition-colors';
+            dlLink.title = 'Download';
+            dlLink.innerHTML = '<i class="ph-bold ph-download-simple text-base"></i>';
+
+            actions.appendChild(previewBtn);
+            actions.appendChild(dlLink);
+            item.appendChild(leftGroup);
+            item.appendChild(actions);
+
             list.insertBefore(item, list.firstChild);
             receivedItemsCount++;
-            count.innerText = `${receivedItemsCount} items`;
+            count.innerText = `${receivedItemsCount} ${receivedItemsCount === 1 ? 'item' : 'items'}`;
 
             // Trigger download via attached DOM element to avoid browser popup/policy blockage
             const a = document.createElement('a');
@@ -3716,51 +4332,84 @@
             const downloadBtn = document.getElementById('quicklook-download-btn');
             const iconContainer = document.getElementById('quicklook-type-icon');
 
-            titleEl.innerText = filename;
-            sizeEl.innerText = sizeStr;
+            titleEl.textContent = filename;
+            sizeEl.textContent = sizeStr;
             downloadBtn.href = url;
             downloadBtn.download = filename;
             bodyEl.innerHTML = '';
 
             if (type === 'image') {
                 iconContainer.innerHTML = '<i class="ph-bold ph-image text-xl"></i>';
-                bodyEl.innerHTML = `<img src="${url}" class="max-w-full max-h-[55vh] object-contain rounded-xl shadow-2xl">`;
+                const img = document.createElement('img');
+                img.src = url;
+                img.alt = filename;
+                img.className = 'max-w-full max-h-[55vh] object-contain rounded-xl shadow-2xl';
+                bodyEl.appendChild(img);
             } else if (type === 'audio') {
                 iconContainer.innerHTML = '<i class="ph-bold ph-speaker-high text-xl"></i>';
-                bodyEl.innerHTML = `
-                    <div class="flex flex-col items-center justify-center p-8 w-full max-w-md text-center">
-                        <div class="w-20 h-20 bg-purple-500/20 border border-purple-500/30 rounded-2xl flex items-center justify-center text-purple-400 mb-5 shadow-xl">
-                            <i class="ph-fill ph-music-notes text-4xl"></i>
-                        </div>
-                        <p class="font-semibold text-sm mb-4 truncate w-full text-white">${filename}</p>
-                        <audio controls autoplay class="w-full" src="${url}"></audio>
+                const wrap = document.createElement('div');
+                wrap.className = 'flex flex-col items-center justify-center p-8 w-full max-w-md text-center';
+                wrap.innerHTML = `
+                    <div class="w-20 h-20 bg-purple-500/20 border border-purple-500/30 rounded-2xl flex items-center justify-center text-purple-400 mb-5 shadow-xl">
+                        <i class="ph-fill ph-music-notes text-4xl"></i>
                     </div>`;
+                const p = document.createElement('p');
+                p.className = 'font-semibold text-sm mb-4 truncate w-full text-white';
+                p.textContent = filename;
+                const audio = document.createElement('audio');
+                audio.controls = true;
+                audio.autoplay = true;
+                audio.className = 'w-full';
+                audio.src = url;
+                wrap.appendChild(p);
+                wrap.appendChild(audio);
+                bodyEl.appendChild(wrap);
             } else if (type === 'video') {
                 iconContainer.innerHTML = '<i class="ph-bold ph-video-camera text-xl"></i>';
-                bodyEl.innerHTML = `<video controls autoplay class="max-w-full max-h-[55vh] rounded-xl shadow-2xl" src="${url}"></video>`;
+                const video = document.createElement('video');
+                video.controls = true;
+                video.autoplay = true;
+                video.playsInline = true;
+                video.className = 'max-w-full max-h-[55vh] rounded-xl shadow-2xl';
+                video.src = url;
+                bodyEl.appendChild(video);
             } else if (type === 'text') {
                 iconContainer.innerHTML = '<i class="ph-bold ph-file-code text-xl"></i>';
-                bodyEl.innerHTML = `<div class="w-full flex items-center justify-center text-zinc-500 py-10"><i class="ph-bold ph-spinner animate-spin text-2xl"></i></div>`;
+                bodyEl.innerHTML = '<div class="w-full flex items-center justify-center text-zinc-500 py-10"><i class="ph-bold ph-spinner animate-spin text-2xl"></i></div>';
                 try {
                     const resp = await fetch(url);
                     const txt = await resp.text();
-                    bodyEl.innerHTML = `<pre class="w-full text-xs font-mono p-4 bg-black/60 rounded-xl overflow-auto max-h-[55vh] text-zinc-200 select-text whitespace-pre-wrap">${escapeHtml(txt.slice(0, 50000))}</pre>`;
+                    const pre = document.createElement('pre');
+                    pre.className = 'w-full text-xs font-mono p-4 bg-black/60 rounded-xl overflow-auto max-h-[55vh] text-zinc-200 select-text whitespace-pre-wrap';
+                    pre.textContent = txt.slice(0, 50000);
+                    bodyEl.innerHTML = '';
+                    bodyEl.appendChild(pre);
                 } catch(e) {
-                    bodyEl.innerHTML = `<p class="text-xs text-red-400">Could not read text preview</p>`;
+                    bodyEl.innerHTML = '<p class="text-xs text-red-400">Could not read text preview</p>';
                 }
             } else {
                 iconContainer.innerHTML = '<i class="ph-bold ph-file text-xl"></i>';
-                bodyEl.innerHTML = `
-                    <div class="flex flex-col items-center justify-center p-8 text-center">
-                        <div class="w-20 h-20 bg-white/5 border border-white/10 rounded-2xl flex items-center justify-center text-zinc-400 mb-4">
-                            <i class="ph-fill ph-file text-4xl"></i>
-                        </div>
-                        <p class="text-sm font-medium mb-1 text-white">${filename}</p>
-                        <p class="text-xs text-zinc-500 mb-6 font-mono">${sizeStr}</p>
-                        <a href="${url}" download="${filename}" class="bg-blue-600 hover:bg-blue-500 text-white px-5 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2">
-                            <i class="ph-bold ph-download-simple"></i> Download File
-                        </a>
+                const wrap = document.createElement('div');
+                wrap.className = 'flex flex-col items-center justify-center p-8 text-center';
+                wrap.innerHTML = `
+                    <div class="w-20 h-20 bg-white/5 border border-white/10 rounded-2xl flex items-center justify-center text-zinc-400 mb-4">
+                        <i class="ph-fill ph-file text-4xl"></i>
                     </div>`;
+                const pName = document.createElement('p');
+                pName.className = 'text-sm font-medium mb-1 text-white';
+                pName.textContent = filename;
+                const pSize = document.createElement('p');
+                pSize.className = 'text-xs text-zinc-500 mb-6 font-mono';
+                pSize.textContent = sizeStr;
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = filename;
+                a.className = 'bg-blue-600 hover:bg-blue-500 text-white px-5 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2';
+                a.innerHTML = '<i class="ph-bold ph-download-simple"></i> Download File';
+                wrap.appendChild(pName);
+                wrap.appendChild(pSize);
+                wrap.appendChild(a);
+                bodyEl.appendChild(wrap);
             }
 
             overlay.classList.remove('hidden');
@@ -3774,11 +4423,18 @@
             const overlay = document.getElementById('quicklook-modal-overlay');
             const card = document.getElementById('quicklook-modal-card');
             const bodyEl = document.getElementById('quicklook-body');
+            if (!overlay || !card) return;
+            // Immediately pause any active audio/video playback
+            if (bodyEl) {
+                bodyEl.querySelectorAll('audio, video').forEach(m => { try { m.pause(); } catch(e){} });
+            }
             overlay.classList.add('opacity-0');
             card.classList.add('scale-95');
             setTimeout(() => {
-                overlay.classList.add('hidden');
-                bodyEl.innerHTML = '';
+                if (overlay.classList.contains('opacity-0')) {
+                    overlay.classList.add('hidden');
+                    if (bodyEl) bodyEl.innerHTML = '';
+                }
             }, 300);
         };
 
@@ -3817,10 +4473,11 @@
                 return;
             }
 
+            let delivered = 0;
             for (const t of targets) {
                 if (!t.conn || !t.conn.open) continue;
 
-                if (t.e2ee?.ready && t.e2ee.key) {
+                if (t.e2ee?.ready && t.e2ee.key && window.crypto?.subtle) {
                     try {
                         const iv = window.crypto.getRandomValues(new Uint8Array(12));
                         const encoded = new TextEncoder().encode(text);
@@ -3836,22 +4493,28 @@
                             cipher: Array.from(new Uint8Array(ciphertext)),
                             timestamp: Date.now()
                         }));
+                        delivered++;
+                        continue;
                     } catch(err) {
-                        t.conn.send(JSON.stringify({
-                            type: 'text_snippet',
-                            senderName: getSavedDeviceName(),
-                            text: text,
-                            timestamp: Date.now()
-                        }));
+                        // Fall through to DTLS-encrypted text_snippet
                     }
-                } else {
+                }
+                try {
                     t.conn.send(JSON.stringify({
                         type: 'text_snippet',
                         senderName: getSavedDeviceName(),
                         text: text,
                         timestamp: Date.now()
                     }));
+                    delivered++;
+                } catch(err) {
+                    console.warn('Failed to send text snippet to peer:', t.id, err);
                 }
+            }
+
+            if (delivered === 0) {
+                showToast('Could not deliver text — peer connection closed.', 'error');
+                return;
             }
 
             addTextToHistory(text, 'sent');
@@ -3880,45 +4543,89 @@
             if (empty) empty.style.display = 'none';
             if (clearBtn) clearBtn.classList.remove('hidden');
 
-            const isUrl = /^https?:\/\/\S+$/i.test(text.trim());
-            const displayContent = isUrl 
-                ? `<a href="${text.trim()}" target="_blank" rel="noopener noreferrer" class="text-blue-400 hover:underline break-all text-xs font-mono flex items-center gap-1">${escapeHtml(text.trim())} <i class="ph-bold ph-arrow-square-out text-xs shrink-0"></i></a>`
-                : `<p class="text-xs text-zinc-300 font-sans break-words whitespace-pre-wrap max-h-28 overflow-y-auto pr-1 select-text">${escapeHtml(text)}</p>`;
+            const trimmed = String(text ?? '').trim();
+            let parsedHttpUrl = null;
+            if (/^https?:\/\/\S+$/i.test(trimmed)) {
+                try {
+                    const u = new URL(trimmed);
+                    if (u.protocol === 'http:' || u.protocol === 'https:') {
+                        parsedHttpUrl = u;
+                    }
+                } catch(e){}
+            }
 
-            const directionLabel = direction === 'sent' 
-                ? 'Sent Snippet' 
-                : (senderName ? `From: ${escapeHtml(senderName)}` : 'Received Snippet');
+            const directionLabel = direction === 'sent'
+                ? 'Sent Snippet'
+                : (senderName ? `From: ${senderName}` : 'Received Snippet');
 
             const item = document.createElement('div');
             item.className = 'bg-white/5 border border-white/10 p-3.5 rounded-xl flex flex-col gap-2 hover:bg-white/10 transition-colors fade-in';
-            item.innerHTML = `
-                <div class="flex items-center justify-between text-[11px] text-zinc-500 font-medium pb-1.5 border-b border-white/5">
-                    <span class="flex items-center gap-1.5 text-zinc-400 font-medium truncate max-w-[200px]">
-                        <i class="ph-fill ph-chat-circle-text text-sm text-blue-400"></i> ${directionLabel}
-                    </span>
-                    <button onclick="window.copyTextSnippet(this, decodeURIComponent('${encodeURIComponent(text)}'))" class="text-blue-400 hover:text-white glass-btn px-2.5 py-1 rounded-md text-[10px] font-semibold flex items-center gap-1 transition-colors">
-                        <i class="ph-bold ph-copy"></i> Copy
-                    </button>
-                </div>
-                ${displayContent}
-            `;
+
+            const header = document.createElement('div');
+            header.className = 'flex items-center justify-between text-[11px] text-zinc-500 font-medium pb-1.5 border-b border-white/5';
+
+            const labelSpan = document.createElement('span');
+            labelSpan.className = 'flex items-center gap-1.5 text-zinc-400 font-medium truncate max-w-[200px]';
+            labelSpan.innerHTML = '<i class="ph-fill ph-chat-circle-text text-sm text-blue-400 shrink-0"></i>';
+            labelSpan.appendChild(document.createTextNode(' ' + directionLabel));
+
+            const copyBtn = document.createElement('button');
+            copyBtn.className = 'text-blue-400 hover:text-white glass-btn px-2.5 py-1 rounded-md text-[10px] font-semibold flex items-center gap-1 transition-colors cursor-pointer';
+            copyBtn.innerHTML = '<i class="ph-bold ph-copy"></i> Copy';
+            copyBtn.addEventListener('click', () => window.copyTextSnippet(copyBtn, String(text ?? '')));
+
+            header.appendChild(labelSpan);
+            header.appendChild(copyBtn);
+            item.appendChild(header);
+
+            if (parsedHttpUrl) {
+                const a = document.createElement('a');
+                a.href = parsedHttpUrl.href;
+                a.target = '_blank';
+                a.rel = 'noopener noreferrer';
+                a.className = 'text-blue-400 hover:underline break-all text-xs font-mono flex items-center gap-1';
+                a.appendChild(document.createTextNode(trimmed + ' '));
+                const icon = document.createElement('i');
+                icon.className = 'ph-bold ph-arrow-square-out text-xs shrink-0';
+                a.appendChild(icon);
+                item.appendChild(a);
+            } else {
+                const p = document.createElement('p');
+                p.className = 'text-xs text-zinc-300 font-sans break-words whitespace-pre-wrap max-h-28 overflow-y-auto pr-1 select-text';
+                p.textContent = String(text ?? '');
+                item.appendChild(p);
+            }
+
             list.insertBefore(item, list.firstChild);
             receivedItemsCount++;
-            count.innerText = `${receivedItemsCount} items`;
+            count.innerText = `${receivedItemsCount} ${receivedItemsCount === 1 ? 'item' : 'items'}`;
         }
 
         window.copyTextSnippet = async (btn, text) => {
             try {
                 await navigator.clipboard.writeText(text);
-                const original = btn.innerHTML;
+                if (!btn.dataset.origHtml) btn.dataset.origHtml = btn.innerHTML;
+                if (btn._copyTimer) clearTimeout(btn._copyTimer);
                 btn.innerHTML = `<i class="ph-bold ph-check text-green-400"></i> Copied!`;
-                setTimeout(() => { btn.innerHTML = original; }, 2000);
+                btn._copyTimer = setTimeout(() => {
+                    btn.innerHTML = btn.dataset.origHtml || '<i class="ph-bold ph-copy"></i> Copy';
+                    btn._copyTimer = null;
+                }, 2000);
             } catch(e) {
                 prompt('Copy snippet:', text);
             }
         };
 
         window.clearInbox = () => {
+            // Revoke all created blob URLs and remove any OPFS temp files to free RAM/disk
+            createdObjectUrls.forEach(url => {
+                try { URL.revokeObjectURL(url); } catch(e){}
+            });
+            createdObjectUrls.clear();
+            Array.from(createdOpfsFiles).forEach(name => {
+                if (!(isTransferring && transferState?.opfsFileName === name)) cleanupOpfsFile(name);
+            });
+
             const list = document.getElementById('received-list');
             const count = document.getElementById('received-count');
             const clearBtn = document.getElementById('clear-inbox-btn');
@@ -3935,7 +4642,12 @@
         };
 
         function escapeHtml(str) {
-            return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+            return String(str ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
         }
 
         async function requestWakeLock() {
@@ -3956,11 +4668,11 @@
             if (!btn || !txt) return;
 
             if (isCasting) {
-                btn.className = 'glass-btn bg-red-500/20 text-red-400 hover:text-white px-3.5 py-2 rounded-xl flex items-center gap-1.5 text-xs font-semibold border-red-500/40 hover:border-red-500/70 transition-all shadow-lg shadow-red-500/10 animate-pulse';
-                txt.innerText = 'Stop Casting';
+                btn.className = 'glass-btn bg-red-500/20 text-red-400 hover:text-white px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl flex items-center gap-1.5 text-xs font-semibold border-red-500/40 hover:border-red-500/70 transition-all shadow-lg shadow-red-500/10 animate-pulse';
+                txt.innerText = 'Stop Cast';
             } else {
-                btn.className = 'glass-btn text-purple-400 hover:text-white px-3.5 py-2 rounded-xl flex items-center gap-1.5 text-xs font-semibold border-purple-500/30 hover:border-purple-500/60 transition-all';
-                txt.innerText = 'Cast Screen';
+                btn.className = 'glass-btn text-purple-400 hover:text-white px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl flex items-center gap-1.5 text-xs font-semibold border-purple-500/30 hover:border-purple-500/60 transition-all';
+                txt.innerText = 'Cast';
             }
         }
 
@@ -3970,8 +4682,11 @@
                 return;
             }
 
-            if (meshPeers.size === 0) {
-                showToast('Connect to a device first to cast screen', 'warn');
+            const onlinePeers = Array.from(meshPeers.values()).filter(p => p.conn && p.conn.open && !p.conn._isOffline);
+            if (onlinePeers.length === 0) {
+                showToast(meshPeers.size > 0
+                    ? 'Screen casting is only available over online PeerJS connections'
+                    : 'Connect to a device first to cast screen', 'warn');
                 return;
             }
 
@@ -3999,7 +4714,7 @@
                     };
                 }
 
-                meshPeers.forEach((p) => {
+                onlinePeers.forEach((p) => {
                     if (peer && p.conn && p.conn.open) {
                         try {
                             const call = peer.call(p.id, stream, {
@@ -4020,7 +4735,8 @@
             }
         };
 
-        function stopScreenCast() {
+        function stopScreenCast(silentIfIdle = false) {
+            const wasCasting = Boolean(activeScreenStream || screenCastCalls.size > 0);
             if (activeScreenStream) {
                 activeScreenStream.getTracks().forEach(track => track.stop());
                 activeScreenStream = null;
@@ -4031,14 +4747,18 @@
             });
             screenCastCalls.clear();
 
-            meshPeers.forEach(p => {
-                if (p.conn && p.conn.open) {
-                    try { p.conn.send(JSON.stringify({ type: 'screencast_stopped' })); } catch(e){}
-                }
-            });
+            if (wasCasting) {
+                meshPeers.forEach(p => {
+                    if (p.conn && p.conn.open) {
+                        try { p.conn.send(JSON.stringify({ type: 'screencast_stopped' })); } catch(e){}
+                    }
+                });
+            }
 
             updateScreenCastUI(false);
-            showToast('Screen casting stopped', 'info');
+            if (wasCasting && !silentIfIdle) {
+                showToast('Screen casting stopped', 'info');
+            }
         }
 
         function openScreenCastViewer(remoteStream, hostName) {
@@ -4076,7 +4796,9 @@
             if (overlay && card) {
                 overlay.classList.add('opacity-0');
                 card.classList.add('scale-95');
-                setTimeout(() => { overlay.classList.add('hidden'); }, 300);
+                setTimeout(() => {
+                    if (overlay.classList.contains('opacity-0')) overlay.classList.add('hidden');
+                }, 300);
             }
 
             if (activeIncomingCall) {
@@ -4176,7 +4898,19 @@
                 gain.connect(audioCtx.destination);
                 osc.start();
                 osc.stop(audioCtx.currentTime + 0.15);
+                setTimeout(() => { audioCtx.close().catch(() => {}); }, 250);
             } catch(e){}
+        }
+
+        function cleanupUnattachedOfflinePeerConnection() {
+            if (!offlinePeerConnection) return;
+            const isActiveInMesh = Array.from(meshPeers.values()).some(p => p.conn?.peerConnection === offlinePeerConnection);
+            if (!isActiveInMesh) {
+                try { offlineDataChannel?.close(); } catch(e){}
+                try { offlinePeerConnection.close(); } catch(e){}
+            }
+            offlinePeerConnection = null;
+            offlineDataChannel = null;
         }
 
         window.openOfflineModal = () => {
@@ -4192,17 +4926,21 @@
 
         window.closeOfflineModal = () => {
             window.stopCameraScanner();
+            cleanupUnattachedOfflinePeerConnection();
             const overlay = document.getElementById('offline-modal-overlay');
             const card = document.getElementById('offline-modal-card');
             if (overlay && card) {
                 overlay.classList.add('opacity-0');
                 card.classList.add('scale-95');
-                setTimeout(() => { overlay.classList.add('hidden'); }, 300);
+                setTimeout(() => {
+                    if (overlay.classList.contains('opacity-0')) overlay.classList.add('hidden');
+                }, 300);
             }
         };
 
         window.switchOfflineRole = (role) => {
             window.stopCameraScanner();
+            cleanupUnattachedOfflinePeerConnection();
             const hostTab = document.getElementById('offline-tab-host');
             const joinTab = document.getElementById('offline-tab-join');
             const hostView = document.getElementById('offline-host-view');
@@ -4266,7 +5004,9 @@
                         });
                     } catch(e) {
                         console.warn('QR Code generation error:', e);
-                        qrContainer.innerHTML = '<p class="text-[11px] text-zinc-700 p-4 max-w-[200px]">Token too large for QR on this browser. Use Copy Token below instead.</p>';
+                        qrContainer.innerHTML = typeof QRCode === 'undefined'
+                            ? '<p class="text-[11px] text-zinc-700 p-4 max-w-[200px]">QR generator unavailable offline. Use Copy Token below instead.</p>'
+                            : '<p class="text-[11px] text-zinc-700 p-4 max-w-[200px]">Token too large for QR on this browser. Use Copy Token below instead.</p>';
                     }
                 }
             } catch (err) {
@@ -4339,7 +5079,9 @@
                             correctLevel: QRCode.CorrectLevel.L
                         });
                     } catch(e) {
-                        answerQrContainer.innerHTML = '<p class="text-[11px] text-zinc-700 p-4 max-w-[200px]">Token too large for QR. Use Copy Token below instead.</p>';
+                        answerQrContainer.innerHTML = typeof QRCode === 'undefined'
+                            ? '<p class="text-[11px] text-zinc-700 p-4 max-w-[200px]">QR generator unavailable offline. Use Copy Token below instead.</p>'
+                            : '<p class="text-[11px] text-zinc-700 p-4 max-w-[200px]">Token too large for QR. Use Copy Token below instead.</p>';
                     }
                 }
 
@@ -4389,6 +5131,7 @@
             const mockConn = {
                 peer: offlinePeerId,
                 open: false,
+                _isOffline: true,
                 dataChannel: channel,
                 peerConnection: pc,
                 get bufferedAmount() { return channel.bufferedAmount; },
@@ -4406,6 +5149,9 @@
             pc.addEventListener('iceconnectionstatechange', () => {
                 if (pc.iceConnectionState === 'failed') {
                     showToast('Offline local WebRTC link failed. Ensure both devices share a local network or hotspot.', 'error');
+                    if (meshPeers.has(offlinePeerId)) {
+                        window.disconnectPeer(offlinePeerId, mockConn);
+                    }
                 }
             });
 
@@ -4416,10 +5162,15 @@
                     conn: mockConn,
                     name: peerName,
                     iconInfo: { icon: 'ph-airplane-tilt', color: 'text-purple-400' },
-                    e2ee: { ready: false, key: null, numbers: '----', emojis: '----', verified: false }
+                    e2ee: { ready: false, key: null, numbers: '----', emojis: '----', verified: false },
+                    e2eePendingQueue: [],
+                    _iceDisconnectTimer: null
                 };
 
                 meshPeers.set(offlinePeerId, peerRecord);
+                try {
+                    mockConn.send(JSON.stringify({ type: 'offline_hello', name: getSavedDeviceName() }));
+                } catch(e){}
                 setupPeerE2EE(peerRecord);
                 window.closeOfflineModal();
                 updateActiveViewUI();
@@ -4512,6 +5263,13 @@
             const video = document.getElementById('scanner-video');
             const focusBox = document.getElementById('scanner-focus-box');
             let lastScanTime = 0;
+            let barcodeBusy = false;
+            let barcodeDetector = null;
+            if ('BarcodeDetector' in window) {
+                try {
+                    barcodeDetector = new window.BarcodeDetector({ formats: ['qr_code'] });
+                } catch(e){}
+            }
 
             const scanTick = (timestamp) => {
                 if (!isScanningActive || !cameraStream) return;
@@ -4541,16 +5299,17 @@
                             } catch(e){}
                         }
 
-                        // Method 2: BarcodeDetector fallback if available
-                        if (!decodedCode && 'BarcodeDetector' in window) {
-                            try {
-                                const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
-                                detector.detect(scanCanvas).then(barcodes => {
-                                    if (barcodes.length > 0 && barcodes[0].rawValue) {
-                                        handleScannedCode(barcodes[0].rawValue.trim(), cameraActiveRole);
-                                    }
-                                }).catch(()=>{});
-                            } catch(e){}
+                        // Method 2: BarcodeDetector fallback (single instance + concurrency/active guard)
+                        if (!decodedCode && barcodeDetector && !barcodeBusy) {
+                            barcodeBusy = true;
+                            const roleAtScan = cameraActiveRole;
+                            barcodeDetector.detect(scanCanvas).then(barcodes => {
+                                barcodeBusy = false;
+                                if (!isScanningActive) return;
+                                if (barcodes.length > 0 && barcodes[0].rawValue) {
+                                    handleScannedCode(barcodes[0].rawValue.trim(), roleAtScan);
+                                }
+                            }).catch(() => { barcodeBusy = false; });
                         }
 
                         if (decodedCode) {
@@ -4573,6 +5332,21 @@
         function handleScannedCode(code, role) {
             playScanChime();
             window.stopCameraScanner();
+
+            // If the user scanned a standard online WebDrop invite QR (?c=12345), connect online cleanly
+            try {
+                if (/^https?:\/\//i.test(code)) {
+                    const scannedUrl = new URL(code);
+                    const scannedPin = scannedUrl.searchParams.get('c');
+                    if (scannedPin && /^\d{5}$/.test(scannedPin)) {
+                        window.closeOfflineModal();
+                        const targetInput = document.getElementById('target-id-input');
+                        if (targetInput) targetInput.value = scannedPin;
+                        connectToPeer(scannedPin);
+                        return;
+                    }
+                }
+            } catch(e){}
 
             if (role === 'host') {
                 const input = document.getElementById('offline-answer-input');
@@ -4659,15 +5433,21 @@
             try {
                 await navigator.clipboard.writeText(url);
                 if (btn) {
-                    btn.innerHTML = `<i class="ph-bold ph-check text-green-400 text-lg"></i> <span class="text-green-400 font-semibold">Copied!</span>`;
-                    setTimeout(() => {
-                        btn.innerHTML = `<i class="ph-bold ph-link text-lg"></i> <span>Copy Invite Link</span>`;
+                    if (!btn.dataset.origHtml) btn.dataset.origHtml = btn.innerHTML;
+                    if (btn._copyTimer) clearTimeout(btn._copyTimer);
+                    btn.innerHTML = `<i class="ph-bold ph-check text-green-400 text-base sm:text-lg"></i> <span class="text-green-400 font-semibold">Copied!</span>`;
+                    btn._copyTimer = setTimeout(() => {
+                        btn.innerHTML = btn.dataset.origHtml;
+                        btn._copyTimer = null;
                     }, 2000);
                 }
                 if (qrBtn) {
+                    if (!qrBtn.dataset.origHtml) qrBtn.dataset.origHtml = qrBtn.innerHTML;
+                    if (qrBtn._copyTimer) clearTimeout(qrBtn._copyTimer);
                     qrBtn.innerHTML = `<i class="ph-bold ph-check text-green-400 text-sm"></i> Copied!`;
-                    setTimeout(() => {
-                        qrBtn.innerHTML = `<i class="ph-bold ph-link text-sm"></i> Copy Link`;
+                    qrBtn._copyTimer = setTimeout(() => {
+                        qrBtn.innerHTML = qrBtn.dataset.origHtml;
+                        qrBtn._copyTimer = null;
                     }, 2000);
                 }
             } catch (e) {

@@ -1,8 +1,14 @@
-// WebDrop Service Worker with PWA Web Share Target support
-const CACHE_NAME = 'webdrop-cache-v3';
+// WebDrop Service Worker with PWA Web Share Target & Offline Shell support
+const CACHE_NAME = 'webdrop-cache-v4';
+const OFFLINE_SHELL_URLS = ['/', '/index.html', '/manifest.json', '/icon.svg'];
 
 self.addEventListener('install', (event) => {
-    self.skipWaiting();
+    event.waitUntil(
+        caches.open(CACHE_NAME)
+            .then((cache) => cache.addAll(OFFLINE_SHELL_URLS))
+            .catch(() => {})
+            .then(() => self.skipWaiting())
+    );
 });
 
 self.addEventListener('activate', (event) => {
@@ -53,18 +59,21 @@ self.addEventListener('fetch', (event) => {
         event.respondWith((async () => {
             try {
                 const formData = await event.request.formData();
-                const files = formData.getAll('files') || [];
+                const rawFiles = formData.getAll('files') || [];
+                const files = rawFiles.filter((f) => f && typeof f === 'object' && (f.size > 0 || f.name));
                 const title = formData.get('title') || '';
                 const text = formData.get('text') || '';
                 const shareUrl = formData.get('url') || '';
 
-                await storeSharedPayload({
-                    title,
-                    text,
-                    url: shareUrl,
-                    files,
-                    timestamp: Date.now()
-                });
+                if (files.length > 0 || title || text || shareUrl) {
+                    await storeSharedPayload({
+                        title,
+                        text,
+                        url: shareUrl,
+                        files,
+                        timestamp: Date.now()
+                    });
+                }
             } catch (err) {
                 console.error('[WebDrop SW] Failed to process share target formData:', err);
             }
@@ -82,10 +91,19 @@ self.addEventListener('fetch', (event) => {
 
     event.respondWith((async () => {
         try {
-            return await fetch(event.request);
+            const response = await fetch(event.request);
+            if (response && response.ok && response.type === 'basic') {
+                const clone = response.clone();
+                caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone)).catch(() => {});
+            }
+            return response;
         } catch (err) {
             const cached = await caches.match(event.request);
             if (cached) return cached;
+            if (event.request.mode === 'navigate') {
+                const fallback = await caches.match('/index.html') || await caches.match('/');
+                if (fallback) return fallback;
+            }
             throw err;
         }
     })());

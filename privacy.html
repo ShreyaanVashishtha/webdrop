@@ -101,7 +101,7 @@
                     </p>
                     <ul class="list-disc list-inside space-y-2 pl-2 text-zinc-400">
                         <li><strong>Presence Records:</strong> When radar mode is active, an ephemeral record containing your 5-digit PIN, public IP hash, and chosen device nickname is recorded in a Google Firebase Firestore database.</li>
-                        <li><strong>Automatic Expiration:</strong> Presence records automatically expire and self-delete after 6 seconds of inactivity and are explicitly removed when closing or reloading the browser tab.</li>
+                        <li><strong>Automatic Expiration:</strong> Presence records are explicitly deleted when closing or reloading the browser tab and automatically time out from nearby radar views after ~14 seconds without a live heartbeat.</li>
                         <li><strong>No Identity Tracking:</strong> We do not log IP addresses, create user profiles, or link sessions to individuals.</li>
                     </ul>
                 </section>
@@ -134,7 +134,7 @@
                         <i class="ph-bold ph-arrows-split text-amber-400"></i> 6. Third-Party CDNs & Services
                     </h2>
                     <p>
-                        Static libraries (Tailwind CSS, PeerJS, Phosphor Icons, QRCode.js) and STUN servers are delivered via reputable global CDNs and Google STUN (<code class="text-zinc-300">stun.l.google.com:19302</code>). These services only receive standard HTTP headers required to serve the script assets and establish NAT traversal.
+                        Static libraries (Tailwind CSS, PeerJS, Phosphor Icons, QRCode.js) and STUN servers (Google and Cloudflare STUN, plus any optional TURN relay you configure) are used strictly to deliver assets and establish NAT traversal.
                     </p>
                 </section>
 
